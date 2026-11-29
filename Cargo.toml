@@ -50,7 +50,7 @@ features = ["wasmtime", "native-ffi"]
 # no longer pulls the heavy wasmtime/cranelift tree; opt into `wasmtime` to use
 # the JIT/interpreter engine (or to run the differential tests against it).
 wasmtime = { version = "50", optional = true }
-wasmtime-wasi = { version = "50", optional = true }
+wasmtime-wasi = { version = "51", optional = true }
 thiserror = "2"
 # The `native` backend: googlesql.wasm transpiled to standalone Rust by wasm2rs
 # and linked directly (no wasm runtime). The generated crate is huge (~122MB /
