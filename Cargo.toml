@@ -49,7 +49,7 @@ features = ["wasmtime", "native-ffi"]
 # published default is `native-ffi` (a prebuilt cdylib), so a plain `cargo add`
 # no longer pulls the heavy wasmtime/cranelift tree; opt into `wasmtime` to use
 # the JIT/interpreter engine (or to run the differential tests against it).
-wasmtime = { version = "50", optional = true }
+wasmtime = { version = "51", optional = true }
 wasmtime-wasi = { version = "50", optional = true }
 thiserror = "2"
 # The `native` backend: googlesql.wasm transpiled to standalone Rust by wasm2rs
@@ -125,7 +125,7 @@ sha2 = "0.11"
 # Optional and gated by the `wasmtime` feature (via `dep:wasmtime`), so the
 # default `native-ffi`-only build never compiles the wasmtime tree at build time
 # either; build.rs only touches it under `#[cfg(feature = "wasmtime")]`.
-wasmtime = { version = "50", optional = true }
+wasmtime = { version = "51", optional = true }
 # Decompresses the prebuilt `guest-ffi` cdylib downloaded from a Release under the
 # `native-ffi` feature (assets are shipped zstd-compressed, ~20MB vs ~56MB raw).
 zstd = "0.14"
