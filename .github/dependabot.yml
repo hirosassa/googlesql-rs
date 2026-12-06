@@ -8,6 +8,12 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 10
+    # wasmtime and wasmtime-wasi must move in lockstep: a PR bumping only one
+    # leaves two incompatible wasmtime versions in the graph and fails to build.
+    groups:
+      wasmtime:
+        patterns:
+          - "wasmtime*"
 
   # GitHub Actions used by the workflows in .github/workflows.
   # Actions are referenced by tag (`@vX.Y.Z`) and pinned to commit SHAs in
