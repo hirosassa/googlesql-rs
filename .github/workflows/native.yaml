@@ -93,7 +93,7 @@ jobs:
           } >>"$GITHUB_ENV"
 
       - name: Install wasm-tools
-        uses: taiki-e/install-action@v2.90.8
+        uses: taiki-e/install-action@v2.90.11
         with:
           tool: wasm-tools
 
@@ -183,7 +183,7 @@ jobs:
           rustup default stable
 
       - name: Install wasm-tools
-        uses: taiki-e/install-action@v2.90.8
+        uses: taiki-e/install-action@v2.90.11
         with:
           tool: wasm-tools
 
@@ -284,7 +284,7 @@ jobs:
           } >>"$GITHUB_ENV"
 
       - name: Install wasm-tools
-        uses: taiki-e/install-action@v2.90.8
+        uses: taiki-e/install-action@v2.90.11
         with:
           tool: wasm-tools
 
