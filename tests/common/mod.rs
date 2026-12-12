@@ -118,16 +118,14 @@ pub fn assert_colliding_function_names_are_errors(new: fn() -> Result<Module, Er
     ];
     for (names, culprit) in collisions {
         let result = module.analyze_statement_in("SELECT 1", &function_catalog(names));
-        match result {
-            Err(Error::Protocol(message)) => assert!(
-                message.contains(culprit),
-                "the error must name `{culprit}`, got: {message}"
-            ),
-            other => panic!("{names:?} must be rejected with Error::Protocol, got {other:?}"),
-        }
-        module
-            .analyze_statement("SELECT 1")
-            .unwrap_or_else(|e| panic!("the module must survive {names:?}, got {e:?}"));
+        assert!(
+            matches!(&result, Err(Error::Protocol(message)) if message.contains(culprit)),
+            "{names:?} must be rejected with an Error::Protocol naming `{culprit}`, got {result:?}"
+        );
+        assert!(
+            module.analyze_statement("SELECT 1").is_ok(),
+            "the module must survive {names:?}"
+        );
     }
 
     // Names near a builtin (or a distinct pair) still register and resolve.
