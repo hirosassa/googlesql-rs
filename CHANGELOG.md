@@ -7,39 +7,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
+## [0.5.0] - 2026-12-13
 
-- A catalog function named like a `GoogleSQL` builtin (`first`, `abs`, `count`,
-  `if`, ... and internal `$`-prefixed names, case-insensitive) or registered twice
-  in one catalog no longer traps the guest and poisons the `Module` (#217).
-  Analysis now fails up front with `Error::Protocol` naming the function, and the
-  `Module` stays usable. The builtin check covers the top-level catalog only (a
-  `NamedCatalog` has no builtins).
-- Duplicate catalog entries no longer trap the guest and poison the `Module`
-  (#219). Registering a name twice (case-insensitively) in one namespace of one
-  catalog or sub-catalog, namely tables, constants, table functions, procedures,
-  connections, named types, enums, property graphs or sub-catalogs, now fails up
-  front with `Error::Protocol` naming the entry. Two namespaces are shared (a table
-  and a property graph cannot have the same name, nor can a named type and an
-  enum), and a graph label cannot repeat anywhere in one property graph. Names may
-  still repeat across other namespaces and across sub-catalogs, and unlike
-  functions none of these collide with builtin names. See `Catalog`.
+### Changed
+
+- **BREAKING:** `FunctionDef` is now `#[non_exhaustive]` and holds
+  `signatures: Vec<SignatureDef>` instead of `arguments` / `return_type`, so it can
+  no longer be built with a struct literal and those two fields are gone (#212).
+  This is the one breaking change meant to let later additions (template
+  arguments, analytic mode, function options, signature options) land without
+  breaking callers again. Migrate:
+
+  ```rust
+  // before (0.4.x)
+  FunctionDef {
+      name: "my_add".into(),
+      arguments: vec![ColumnType::Int64, ColumnType::Int64],
+      return_type: ColumnType::Int64,
+      kind: FunctionKind::Scalar,
+  }
+
+  // after: one signature
+  FunctionDef::scalar("my_add", [ColumnType::Int64, ColumnType::Int64], ColumnType::Int64)
+  // `FunctionDef::aggregate(...)` for `FunctionKind::Aggregate`
+
+  // after: overloads
+  FunctionDef::new("my_abs")
+      .with_signature(SignatureDef::new([ColumnType::Int64], ColumnType::Int64))
+      .with_signature(SignatureDef::new([ColumnType::Float64], ColumnType::Float64))
+  ```
+
+  Code that read `f.arguments` / `f.return_type` now reads
+  `f.signatures[i].arguments` / `.return_type`.
+- **BREAKING (for `SignatureDef` as introduced by #212):** `SignatureDef::arguments`
+  is now `Vec<ArgumentType>` and `return_type` is `ArgumentType`, to carry template
+  types (#218). `SignatureDef` is new in this release, so nothing that compiled
+  against 0.4.x is affected; only code written against a pre-release build needs
+  `ColumnType::X.into()` / `ArgumentType::Fixed(ColumnType::X)` where it built or
+  read those fields directly. `SignatureDef::new`, `FunctionDef::scalar` and
+  `aggregate` still take plain `ColumnType`s (converted via `From`).
+- The `wasmtime` feature now depends on wasmtime / wasmtime-wasi 51 (from 50) (#202).
 
 ### Added
 
-- `FunctionSignatureOptions` for catalog function signatures (#215), attached with
-  `SignatureDef::with_options` (`#[non_exhaustive]`, `Default`, `with_*` builders).
-  `is_hidden` leaves the signature out of a "No matching signature" error's
-  signature list (a call it matches still resolves; with no visible signature the
-  error becomes "Function not found"), `is_internal` makes the analyzer never
-  select the signature, and `required_language_features` (via
-  `with_required_language_feature`, all must be enabled) skips the signature and
-  tries the other overloads unless every feature is on under the `Module`'s
-  language version / `enable_only_language_features` /
-  `disable_language_features`. `is_deprecated` is not exposed: it behaves exactly
-  like `is_hidden`. Non-breaking: `SignatureDef::new` and the `FunctionDef`
-  shortcuts are unchanged, and default options send the same request as before.
-- `FunctionKind::Analytic` and `FunctionOptions` for catalog functions (#214).
+- `FunctionDef` overloads (#212): a catalog function carries several signatures
+  (`FunctionDef::new` + `with_signature`, with `SignatureDef::new`), and the analyzer
+  picks the one matching the call's argument types, so the return type follows the
+  arguments. `FunctionDef::scalar` / `aggregate` remain shortcuts for a single
+  signature. A function with no signatures fails analysis with `Error::Protocol`.
+- `ArgumentType` (`Fixed`, `Any(n)`, `ArrayAny(n)`, `ProtoAny`, `StructAny`,
+  `EnumAny`, `Arbitrary`, `RangeAny`; `#[non_exhaustive]`) (#218): `SignatureDef` and
+  `FunctionDef::scalar`/`aggregate` accept templated argument and return types
+  such as `ANY TYPE` and `ARRAY<T>` alongside concrete `ColumnType`s (which convert
+  via `From`, so existing calls compile unchanged). Template indexes `1..=5` bind
+  per call; a conflicting binding is an analysis error, a template return type
+  that no argument shares is an analysis error, and an index outside `1..=5` is
+  `Error::Protocol`.
+- `FunctionKind::Analytic` and `FunctionOptions` for catalog functions (#222).
   An analytic function is called as `f(x) OVER (...)` and fails without `OVER`;
   it implies `supports_over_clause`. `FunctionDef::with_options` attaches a
   `FunctionOptions` (`#[non_exhaustive]`, `Default`, `with_*` builders) holding the
@@ -52,58 +76,71 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   existing `FunctionDef` code is unchanged. A scalar function with
   `supports_over_clause` is rejected up front with `Error::Protocol` (it would
   abort the guest).
-- `ArgumentType` (`Fixed`, `Any(n)`, `ArrayAny(n)`, `ProtoAny`, `StructAny`,
-  `EnumAny`, `Arbitrary`, `RangeAny`; `#[non_exhaustive]`): `SignatureDef` and
-  `FunctionDef::scalar`/`aggregate` accept templated argument and return types
-  such as `ANY TYPE` and `ARRAY<T>` alongside concrete `ColumnType`s (which convert
-  via `From`, so existing calls compile unchanged). Template indexes `1..=5` bind
-  per call; a conflicting binding is an analysis error, a template return type
-  that no argument shares is an analysis error, and an index outside `1..=5` is
-  `Error::Protocol`. `SignatureDef::arguments`/`return_type` are now `ArgumentType`.
-- `SignatureDef` and multi-overload `FunctionDef`s: a catalog function may carry
-  several signatures (`FunctionDef::with_signature`), and the analyzer picks the
-  one matching the call's argument types, so the return type follows the
-  arguments. A function with no signatures fails analysis with `Error::Protocol`.
+- `FunctionSignatureOptions` for catalog function signatures, attached with
+  `SignatureDef::with_options` (#223; `#[non_exhaustive]`, `Default`, `with_*`
+  builders). `is_hidden` leaves the signature out of a "No matching signature"
+  error's signature list (a call it matches still resolves; with no visible
+  signature the error becomes "Function not found"), `is_internal` makes the
+  analyzer never select the signature, and `required_language_features` (via
+  `with_required_language_feature`, all must be enabled) skips the signature and
+  tries the other overloads unless every feature is on under the `Module`'s
+  language version / `enable_only_language_features` /
+  `disable_language_features`. `is_deprecated` is not exposed: it behaves exactly
+  like `is_hidden`. Default options send the same request as before.
 - `Module::set_language_version()` and the `#[non_exhaustive]` `LanguageVersion`
-  enum (`Current`, `V1_0` ... `V1_4`): restricts the language to the features of a
-  released version (exactly that set on, everything else off). The version is
-  applied before the feature settings, so `disable_language_features()` subtracts
-  from it and `enable_only_language_features()` replaces it. Unset by default,
-  which keeps the maximum feature set.
-- `AstNode::subquery_modifier()` and the `#[non_exhaustive]` `SubqueryModifier`
-  enum (`Scalar`, `Array`, `Exists`, `Value`): distinguishes `ARRAY(SELECT ...)`,
-  `EXISTS(SELECT ...)` and a plain scalar `(SELECT ...)` on `ASTExpressionSubquery`
-  nodes (`None` for every other kind). An unknown wire value is `Error::Protocol`.
-- `Module::set_error_message_mode()` and the `#[non_exhaustive]` `ErrorMessageMode`
-  enum (`WithPayload`, `OneLine`, `MultiLineWithCaret`): selects how analysis
-  errors render their message. The default matches `OneLine` (`... [at line:col]`);
-  `MultiLineWithCaret` appends the source line and a caret.
+  enum (`Current`, `V1_0` ... `V1_4`) (#211): restricts the language to the
+  features of a released version (exactly that set on, everything else off). The
+  version is applied before the feature settings, so `disable_language_features()`
+  subtracts from it and `enable_only_language_features()` replaces it. Unset by
+  default, which keeps the maximum feature set.
 - `Module::set_name_resolution_mode()` and the `#[non_exhaustive]`
-  `NameResolutionMode` enum (`Default`, `Strict`): `Strict` rejects an alias used
-  without a qualifier, e.g. `SELECT b FROM t, UNNEST(a)`.
+  `NameResolutionMode` enum (`Default`, `Strict`) (#208): `Strict` rejects an alias
+  used without a qualifier, e.g. `SELECT b FROM t, UNNEST(a)`.
 - `Module::enable_reservable_keyword()` and
-  `Module::enable_all_reservable_keywords()`: reserve (or unreserve) keywords such
-  as `GRAPH_TABLE` for both parsing and analysis. A keyword `GoogleSQL` does not
-  allow to be reserved is reported as an error on the next parse or analysis.
-  While keywords are reserved, each parse allocates a handle that is only freed
-  when the `Module` is dropped; avoid heavy parsing on such a long-lived `Module`.
+  `Module::enable_all_reservable_keywords()` (#208): reserve (or unreserve)
+  keywords such as `GRAPH_TABLE` for both parsing and analysis. A keyword
+  `GoogleSQL` does not allow to be reserved is reported as an error on the next
+  parse or analysis. While keywords are reserved, each parse allocates a handle
+  that is only freed when the `Module` is dropped; avoid heavy parsing on such a
+  long-lived `Module`.
+- `Module::set_error_message_mode()` and the `#[non_exhaustive]` `ErrorMessageMode`
+  enum (`WithPayload`, `OneLine`, `MultiLineWithCaret`) (#206): selects how
+  analysis errors render their message. The default matches `OneLine`
+  (`... [at line:col]`); `MultiLineWithCaret` appends the source line and a caret.
+- `AstNode::subquery_modifier()` and the `#[non_exhaustive]` `SubqueryModifier`
+  enum (`Scalar`, `Array`, `Exists`, `Value`) (#205): distinguishes
+  `ARRAY(SELECT ...)`, `EXISTS(SELECT ...)` and a plain scalar `(SELECT ...)` on
+  `ASTExpressionSubquery` nodes (`None` for every other kind). An unknown wire
+  value is `Error::Protocol`.
 
 ### Fixed
 
+- A catalog function named like a `GoogleSQL` builtin (`first`, `abs`, `count`,
+  `if`, ... and internal `$`-prefixed names, case-insensitive) or registered twice
+  in one catalog no longer traps the guest and poisons the `Module` (#220).
+  Analysis now fails up front with `Error::Protocol` naming the function, and the
+  `Module` stays usable. The builtin check covers the top-level catalog only (a
+  `NamedCatalog` has no builtins).
+- Duplicate catalog entries no longer trap the guest and poison the `Module`
+  (#221). Registering a name twice (case-insensitively) in one namespace of one
+  catalog or sub-catalog, namely tables, constants, table functions, procedures,
+  connections, named types, enums, property graphs or sub-catalogs, now fails up
+  front with `Error::Protocol` naming the entry. Two namespaces are shared (a table
+  and a property graph cannot have the same name, nor can a named type and an
+  enum), and a graph label cannot repeat anywhere in one property graph. Names may
+  still repeat across other namespaces and across sub-catalogs, and unlike
+  functions none of these collide with builtin names. See `Catalog`.
 - `SqlError::location()` now also recognises the `[at line:column]` suffix when
-  it ends the first line of a multi-line message (`MultiLineWithCaret` mode).
+  it ends the first line of a multi-line message (`MultiLineWithCaret` mode)
+  (#206).
 
-### Changed
+### Known limitations
 
-- **BREAKING:** `FunctionDef` is now `#[non_exhaustive]` and holds
-  `signatures: Vec<SignatureDef>` instead of `arguments` / `return_type`, so it can
-  no longer be built with a struct literal. This is the one breaking change meant
-  to let later additions (template arguments, analytic mode, function options)
-  land without breaking callers again. Migrate
-  `FunctionDef { name, arguments, return_type, kind: FunctionKind::Scalar }` to
-  `FunctionDef::scalar(name, arguments, return_type)` (or
-  `FunctionDef::aggregate(...)` for `FunctionKind::Aggregate`); build overloads
-  with `FunctionDef::new(name).with_signature(SignatureDef::new(arguments, return_type))`.
+- `SetDefaultTimeZone`, lambda arguments, function `Volatility` and host
+  callbacks cannot be exposed: the wasm ABI has no entry for them (#207).
+  Optional / default arguments of catalog functions are not supported yet (#216).
+  `EnableMaximumLanguageFeaturesForDevelopment` is upstream-internal and
+  deliberately not exposed (#210).
 
 ## [0.4.2] - 2026-11-27
 

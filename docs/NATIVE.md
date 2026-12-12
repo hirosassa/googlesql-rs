@@ -1,5 +1,11 @@
 # Native backend (wasm2rs) — design and Phase 4 spike results
 
+> The sections *Conclusion* through *Differential results* record the original
+> spike; the numbers in them are as measured then. The pins and procedures in
+> *Reproduction*, *Using the prebuilt guest*, *Prebuilt native-ffi* and the
+> call-depth section are kept current (guest `v0.4.0`, wasm2rs `v0.7.0`,
+> `native-ffi-v0.1.3`).
+
 Target: replace the wasmtime engine with **googlesql.wasm transpiled to standalone
 Rust** by [`wasm2rs`](https://github.com/hirosassa/wasm2rs), linked directly with no
 wasm runtime and no JIT. This is the source-compiled `native` engine; its prebuilt
@@ -44,9 +50,10 @@ differential tests demand byte-for-byte agreement.
 
 ## Reproduction
 
-Prerequisites: a `wasm2rs` checkout (default `../wasm2rs`), `wasm-tools` on `PATH`, and
-the SHA-pinned `spike/googlesql.wasm` (or any `GOOGLESQL_WASM`-pointed v0.4.0 wasm — it
-must match the SHA in `build.rs` so native and wasmtime compare the same module).
+Prerequisites: a `wasm2rs` checkout (default `../wasm2rs`; `WASM2RS_DIR` overrides), `wasm-tools`
+on `PATH`, and the SHA-pinned v0.4.0 `googlesql.wasm`, by default at `spike/googlesql.wasm`
+(not committed; `GOOGLESQL_WASM` points elsewhere). It must match the SHA in `build.rs` so
+native and wasmtime compare the same module.
 
 ```bash
 scripts/gen-native-guest.sh          # transpile + generate native/guest and native/dispatch.rs
@@ -90,13 +97,16 @@ cargo build --release --features native
 ```
 
 `scripts/native-guest.lock` pins the inputs the tree is generated from — the
-SHA-pinned `googlesql.wasm` (`v0.4.0`, via `build.rs`), a `wasm2rs` commit (`v0.7.0`) and the
-guest call-depth limit (see [below](#deeply-nested-sql-the-guest-call-depth-limit)) — together
+SHA-pinned `googlesql.wasm` (`v0.4.0`, via `build.rs`), a `wasm2rs` commit (`v0.7.0`,
+`faa86b9`) and the guest call-depth limit (1800; see
+[below](#deeply-nested-sql-the-guest-call-depth-limit)) — together
 with `CONTENT_SHA256`, the canonical hash of the generated files
 (`scripts/native-guest-digest.sh`). wasm2rs output is deterministic, so that digest is
 reproducible from the pins; the fetch script verifies the extracted tree against it, so
 integrity rests on file **content**, not the tar/gzip framing. `GUEST_TARBALL=/path.tar.gz`
-uses a local tarball instead of downloading (offline / CI). The release workflow
+uses a local tarball instead of downloading (offline / CI). The current release is
+`native-guest-v0.4.0-faa86b9-d1800` (the `RELEASE_TAG` in the lock; the tag encodes the three
+pins). The release workflow
 (`.github/workflows/release-native-guest.yaml`, manual) regenerates from the pins, asserts
 the digest, and publishes the tarball; the `prebuilt` job in `native.yaml` exercises the
 pack → fetch → verify roundtrip on every native-touching PR.
@@ -186,7 +196,8 @@ A target absent from the pin table in `build_helpers.rs`, or one whose pin is st
 you must build from source and set `GUEST_FFI_LIB`. Shipped targets: `aarch64-apple-darwin`,
 `x86_64-unknown-linux-gnu`.
 
-**Publishing.** `.github/workflows/native-ffi-release.yml` (triggered by pushing a
+The cdylib currently shipped is `native-ffi-v0.1.3` (`NATIVE_FFI_TAG` in `build.rs`), built
+from the call-depth-limited guest above. **Publishing.** `.github/workflows/native-ffi-release.yml` (triggered by pushing a
 `native-ffi-v*` tag) rebuilds the cdylib for every target from the pinned inputs — the same
 `googlesql.wasm` and `wasm2rs` commit as `native-guest.lock`, digest-asserted — compresses
 each with zstd, and uploads them to that Release. It then prints the published checksums;
@@ -309,9 +320,9 @@ compares output for the same SQL:
 ## Build gotchas (both are worked around via `[profile.dev.package.*]`)
 
 1. **Optimizing `guest` is ruinously slow.** At the crate-wide dependency `opt-level = 3`
-   the ~2.6M LOC build runs for tens of minutes. The spike only needs correctness, so
-   `guest` is built at `opt-level = 0`. (Real native performance is a later, prebuilt-
-   artifact concern.)
+   the ~2.6M LOC build runs for tens of minutes. The dev/test profile only needs correctness,
+   so `guest` is built at `opt-level = 0` there. (Real native performance comes from the
+   prebuilt `native-ffi` cdylib, which is optimized.)
 2. **Debug info on the inlined `guest` crashes rustc.** Monomorphizing/inlining the huge
    `guest` generics into this crate overflows LLVM's DWARF scope emitter
    (`DwarfCompileUnit::createAndAddScopeChildren`, SIGBUS). Building *this crate* with
@@ -333,20 +344,21 @@ still refuses `..` escapes lexically, so `/` grants read-only reach, not travers
 
 ## Landing status
 
-Landed behind the opt-in `native` feature. `Module::new()` is unchanged (wasmtime); the
-native engine is the public `Module::new_native()` (a public-API smoke test in
-`tests/native.rs` pins that surface, alongside the in-crate differential tests). Only the
-guest crate's `native/guest/Cargo.toml`
-is committed (the ~122MB generated sources stay gitignored), which is enough for Cargo to
-resolve the optional path-dependency so a fresh checkout and the default build/CI are
-unaffected. The default `test` workflow no longer runs `--all-features`; the dedicated
-`native` workflow regenerates `guest` from the pinned wasm and runs clippy + the
-differential tests.
+The source-compiled engine is the opt-in `native` feature (`Module::new_native()`); its
+prebuilt sibling `native-ffi` (`Module::new_native_ffi()`) is the crate's **default**
+backend, so `Module::new()` links the cdylib unless `wasmtime` is enabled, which takes
+precedence for `Module::new()` (see the README's *Execution backends*). A public-API smoke
+test in `tests/native.rs` / `tests/native_ffi.rs` pins each surface, alongside the in-crate
+differential tests. Only the guest crate's `native/guest/Cargo.toml` is committed (the ~122MB
+generated sources stay gitignored), which is enough for Cargo to resolve the optional
+path-dependency, so a fresh checkout builds without the generated code. The `test` workflow
+lints and tests the `wasmtime` backend only; the dedicated `native` workflow regenerates
+`guest` from the pinned wasm and runs clippy plus the differential tests, and builds /
+verifies the prebuilt-guest and `native-ffi` roundtrips.
 
 The generated guest is also published as a Release asset so the `native` feature can be
 built without the wasm2rs toolchain — see [Using the prebuilt guest](#using-the-prebuilt-guest-no-toolchain).
-
-No remaining follow-ups from the spike: the native engine is now public
-(`Module::new_native()`), and the response-buffer leak on the read-error path was fixed in
- #140. A precompiled (optimized) guest artifact is out of scope — an `rlib` is not portably
-distributable, so only the generated source is prebuilt (see the note above).
+A precompiled (optimized) `rlib` guest is out of scope: an `rlib` is not portably
+distributable, so only the generated source is prebuilt; `native-ffi` is the answer for
+optimized object code. The response-buffer leak on the read-error path found during the
+spike was fixed in #140.

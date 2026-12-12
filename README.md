@@ -21,6 +21,9 @@ with no wasm runtime; enable the `wasmtime` feature to run the same module on
 - **Prebuilt artifacts fetched at build time** — the `native-ffi` cdylib (default) or `googlesql.wasm` (under `wasmtime`) is downloaded from GitHub Releases with SHA256 verification
 - `unsafe` is denied crate-wide, allowed only at a few audited spots (each with a documented reason) — the `native-ffi` FFI shim is the main one
 - **Alternate engines** — the `wasmtime` runtime engine or a fully source-compiled backend (`native`) ([details](#execution-backends))
+- **Rich catalogs** — register tables, overloaded / templated / aggregate / analytic functions, table-valued functions, constants, procedures, types and property graphs, then analyze against them ([details](#analyzer-catalog))
+- **Configurable analyzer** — language version and feature flags, reservable keywords, name-resolution mode, product mode, error-message rendering ([details](#configuring-the-module))
+- **Panic-free on hostile input** — duplicate or builtin-colliding catalog names are rejected up front with `Error::Protocol`, and deeply nested SQL returns an ordinary `Error` instead of aborting (see [limitations](#limitations))
 
 ## Usage
 
@@ -191,6 +194,102 @@ if let Some(root) = module.resolved_tree("SELECT id FROM users WHERE id > 0", &[
 //         ...
 ```
 
+#### Analyzer catalog
+
+The `*_in` methods (`analyze_statement_in`, `analyze_output_columns_in`,
+`referenced_tables_in`, `resolved_tree_in`, ...) take a `Catalog`, which holds
+more than tables: functions, table-valued functions, constants, procedures,
+connections, named / enum / proto types, query parameters, property graphs and
+nested sub-catalogs. Build it with struct-update syntax:
+
+```rust
+use googlesql::{
+    ArgumentType, Catalog, ColumnDef, ColumnType, FunctionDef, FunctionKind, Module,
+    SignatureDef, TableDef, TvfArgument, TvfDef,
+};
+
+let mut module = Module::new()?;
+let catalog = Catalog {
+    tables: vec![TableDef {
+        name: "users".to_string(),
+        columns: vec![
+            ColumnDef { name: "id".to_string(), ty: ColumnType::Int64 },
+            ColumnDef { name: "name".to_string(), ty: ColumnType::String },
+        ],
+    }],
+    functions: vec![
+        // One signature: `arguments -> return type`.
+        FunctionDef::scalar("my_add", [ColumnType::Int64, ColumnType::Int64], ColumnType::Int64),
+        // Overloads: the analyzer picks the signature matching the call, so the
+        // return type follows the arguments.
+        FunctionDef::new("my_abs")
+            .with_signature(SignatureDef::new([ColumnType::Int64], ColumnType::Int64))
+            .with_signature(SignatureDef::new([ColumnType::Float64], ColumnType::Float64)),
+        // Templates (`ANY TYPE`, `ARRAY<T>`): indexes `1..=5` bind per call.
+        FunctionDef::scalar("first_of", [ArgumentType::ArrayAny(1)], ArgumentType::Any(1)),
+        FunctionDef::aggregate("my_sum", [ColumnType::Int64], ColumnType::Int64),
+        // Called as `my_rank() OVER (...)`; see `FunctionOptions` for the modifiers a
+        // function accepts (`with_supports_over_clause`, `with_supports_limit`, ...).
+        FunctionDef::new("my_rank")
+            .with_kind(FunctionKind::Analytic)
+            .with_signature(SignatureDef::new(Vec::<ColumnType>::new(), ColumnType::Int64)),
+    ],
+    table_functions: vec![TvfDef {
+        name: "recent_users".to_string(),
+        arguments: vec![TvfArgument::Scalar(ColumnType::Int64)],
+        columns: vec![ColumnDef { name: "id".to_string(), ty: ColumnType::Int64 }],
+    }],
+    ..Catalog::default()
+};
+
+let columns = module.analyze_output_columns_in(
+    "SELECT my_add(id, 1) AS a, my_abs(1.5) AS b, first_of([id]) AS c FROM users",
+    &catalog,
+)?;
+// a : INT64, b : DOUBLE, c : INT64
+module.analyze_output_columns_in("SELECT * FROM recent_users(5)", &catalog)?;
+```
+
+Per-signature details live on `SignatureDef::with_options`
+(`FunctionSignatureOptions`: hidden / internal signatures, signatures gated on a
+language feature). `FunctionDef` and `SignatureDef` are `#[non_exhaustive]`, so
+build them with `new` / `scalar` / `aggregate` and the `with_*` methods.
+
+A function name must not be a GoogleSQL builtin (`abs`, `count`, `if`, ...) and
+names must be unique within a namespace of one catalog, compared
+case-insensitively. A violation returns `Error::Protocol` naming the entry before
+anything reaches the engine, and the `Module` stays usable. See the docs of
+`Catalog` and `FunctionDef` for the exact rules.
+
+### Configuring the module
+
+`Module` carries analyzer / parser settings that apply to every later call:
+
+```rust
+use googlesql::{ErrorMessageMode, LanguageVersion, Module, NameResolutionMode, ProductMode};
+
+let mut module = Module::new()?;
+module.set_language_version(LanguageVersion::V1_2);          // features of a released version
+module.set_product_mode(ProductMode::External);               // BigQuery-style type names
+module.set_name_resolution_mode(NameResolutionMode::Strict);  // reject unqualified aliases
+module.set_error_message_mode(ErrorMessageMode::MultiLineWithCaret);
+module.enable_reservable_keyword("GRAPH_TABLE", true);        // reserve a keyword
+```
+
+Also available: `disable_language_features` / `enable_only_language_features`
+(applied after the language version), `set_supported_statement_kinds`, and
+`enable_all_reservable_keywords`. While reservable keywords are configured, each
+parse allocates a handle that is only freed when the `Module` is dropped, so avoid
+heavy parsing on such a long-lived `Module` (use a separate one without reserved
+keywords). With `ErrorMessageMode::MultiLineWithCaret`, an error's message is
+followed by the source line and a caret:
+
+```text
+googlesql error: Table not found: nope [at 1:15]
+SELECT x FROM nope
+              ^
+```
+
 ### Error handling
 
 Every fallible call returns `Error`. A problem reported by GoogleSQL itself
@@ -214,6 +313,9 @@ Runnable examples live in [`examples/`](examples). Each builds its own catalog
 and prints real output:
 
 ```sh
+cargo run --example demo
+cargo run --example format
+cargo run --example analyze
 cargo run --example output_columns
 cargo run --example referenced_tables
 cargo run --example resolved_tree
@@ -239,12 +341,14 @@ cargo run --example error_location
 - ✅ Analyze DML, DDL, and script statements — not only queries
 - ✅ Analyze a standalone expression and report its inferred type (`analyze_expression`), optionally against named in-scope columns
 - ✅ Resolve a type name to its canonical `Type` (`AnalyzeType`)
-- ✅ Options: restrict analysis to selected statement kinds, toggle language features, declare typed / infer positional query parameters, and select the product mode (internal ZetaSQL vs. external / BigQuery)
+- ✅ Options: restrict analysis to selected statement kinds, toggle language features or pick a released language version (`set_language_version`), reserve keywords (`enable_reservable_keyword`), set the name-resolution mode, declare typed / infer positional query parameters, select the product mode (internal ZetaSQL vs. external / BigQuery), and choose how errors render (`ErrorMessageMode`)
 
 **Analyzer catalog** (`TableDef` and friends)
 
 - ✅ User-defined tables, including `ARRAY` / `STRUCT` / `RANGE` / `MAP` columns and nested sub-catalog namespaces
-- ✅ User-defined functions, aggregate functions, table-valued functions, procedures, and named constants
+- ✅ User-defined scalar, aggregate and analytic functions, with multiple overloads (`SignatureDef`), template argument / return types (`ArgumentType`), and per-function / per-signature options (`FunctionOptions`, `FunctionSignatureOptions`)
+- ✅ Table-valued functions, procedures, and named constants
+- ✅ Catalog name collisions (duplicates, builtin function names) rejected up front with `Error::Protocol`
 - ✅ User-defined named types, enum types, and proto message types
 - ✅ External connections and property graphs (with edge tables)
 
@@ -257,6 +361,26 @@ cargo run --example error_location
 **Errors**
 
 - ✅ Structured error locations (`SqlError::location` → `ErrorLocation`: line and column of a GoogleSQL error)
+
+### Limitations
+
+Some GoogleSQL features cannot be reached through the wasm ABI that
+goccy/googlesql-wasm exposes, so they are not part of the API:
+
+- `SetDefaultTimeZone` — the ABI has no way to construct a time zone handle
+  ([#207](https://github.com/hirosassa/googlesql-rs/issues/207)).
+- Lambda arguments, function `Volatility` and host callbacks (for example a
+  user-supplied `ConstantEvaluator`) — there is no corresponding ABI entry. Values
+  and expressions are never *evaluated*; the analyzer only type-checks them.
+- Optional / default / named arguments of catalog functions — under investigation
+  ([#216](https://github.com/hirosassa/googlesql-rs/issues/216)).
+- `EnableMaximumLanguageFeaturesForDevelopment` is internal to upstream and is
+  intentionally not exposed. Without any setting the maximum feature set is enabled.
+
+Deeply nested SQL is bounded by the guest call-depth limit (see
+[Execution backends](#execution-backends)): on `native` / `native-ffi` it returns
+`Error::Wasm` once the limit trips, after which that `Module` is poisoned and must be
+re-created.
 
 ## Building
 

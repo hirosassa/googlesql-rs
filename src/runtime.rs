@@ -4,10 +4,10 @@
 //! `Module` owns the parser/formatter/analyzer bindings and the shared plumbing
 //! (request encoding, the persistent wasm request region, packed-response
 //! decoding, and deferred handle frees) written once against the engine-agnostic
-//! ABI. The wasm engine itself — wasmtime, plus WASI and the C++ `env` stubs —
-//! lives in [`wasmtime_backend`](crate::wasmtime_backend); the RPC convention it
-//! drives is described on [`backend`](crate::backend) (ABI specifics in
-//! `docs/SPIKE.md`).
+//! ABI. The engines themselves (wasmtime, the `native` wasm2rs guest and the
+//! `native-ffi` cdylib) live in their own backend modules behind the
+//! `GuestInstance` trait; the RPC convention they drive is described on the
+//! `backend` module (ABI specifics in `docs/SPIKE.md`).
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -15,7 +15,7 @@ use crate::backend::GuestInstance;
 use crate::error::Error;
 use crate::pb;
 
-/// `LanguageOptions` service and method ids (see `spike/wazero.go`).
+/// `LanguageOptions` service and method ids (see `googlesql_wazero.go` in the googlesql-wasm release).
 const SVC_LANGUAGE_OPTIONS: i32 = 679;
 const MID_NEW_LANGUAGE_OPTIONS: i32 = 0;
 const MID_ENABLE_MAXIMUM_LANGUAGE_FEATURES: i32 = 7;
