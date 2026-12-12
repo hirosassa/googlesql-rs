@@ -143,8 +143,16 @@ const MID_NEW_FUNCTION_ARGUMENT_TYPE_RELATION_WITH_SCHEMA: i32 = 13;
 const MID_FREE_FUNCTION_ARGUMENT_TYPE: i32 = 52;
 
 const SVC_FUNCTION_SIGNATURE: i32 = 645;
+const MID_NEW_FUNCTION_SIGNATURE_WITH_OPTIONS: i32 = 1;
 const MID_NEW_FUNCTION_SIGNATURE: i32 = 2;
 const MID_FREE_FUNCTION_SIGNATURE: i32 = 46;
+
+const SVC_FUNCTION_SIGNATURE_OPTIONS: i32 = 647;
+const MID_NEW_FUNCTION_SIGNATURE_OPTIONS: i32 = 0;
+const MID_FUNCTION_SIGNATURE_OPTIONS_ADD_REQUIRED_FEATURE: i32 = 2;
+const MID_FUNCTION_SIGNATURE_OPTIONS_SET_IS_HIDDEN: i32 = 15;
+const MID_FUNCTION_SIGNATURE_OPTIONS_SET_IS_INTERNAL: i32 = 16;
+const MID_FREE_FUNCTION_SIGNATURE_OPTIONS: i32 = 21;
 
 const SVC_FUNCTION: i32 = 637;
 const MID_NEW_FUNCTION: i32 = 2;
@@ -468,6 +476,8 @@ pub struct SignatureDef {
     pub arguments: Vec<ArgumentType>,
     /// The type a call matching this signature returns.
     pub return_type: ArgumentType,
+    /// The optional per-signature flags; see [`FunctionSignatureOptions`].
+    pub options: FunctionSignatureOptions,
 }
 
 impl SignatureDef {
@@ -481,7 +491,92 @@ impl SignatureDef {
         Self {
             arguments: arguments.into_iter().map(Into::into).collect(),
             return_type: return_type.into(),
+            options: FunctionSignatureOptions::new(),
         }
+    }
+
+    /// Sets the signature's [`FunctionSignatureOptions`].
+    #[must_use]
+    pub fn with_options(mut self, options: FunctionSignatureOptions) -> Self {
+        self.options = options;
+        self
+    }
+}
+
+/// Optional per-signature flags of a [`SignatureDef`] (`GoogleSQL`'s
+/// `FunctionSignatureOptions`).
+///
+/// Only the flags that change analysis are exposed. `is_deprecated` is not: it
+/// behaves exactly like `is_hidden` (and no deprecation warning is reachable
+/// through the crate).
+///
+/// ```
+/// use googlesql::{
+///     ColumnType, FunctionDef, FunctionSignatureOptions, LanguageFeature, SignatureDef,
+/// };
+///
+/// // f(INT64) is only chosen while QUALIFY is enabled; f(STRING) is always there.
+/// let f = FunctionDef::new("f")
+///     .with_signature(
+///         SignatureDef::new([ColumnType::Int64], ColumnType::Int64).with_options(
+///             FunctionSignatureOptions::new()
+///                 .with_required_language_feature(LanguageFeature::Qualify),
+///         ),
+///     )
+///     .with_signature(SignatureDef::new([ColumnType::String], ColumnType::String));
+/// ```
+///
+/// `FunctionSignatureOptions::default()` behaves like a signature registered
+/// without options. Build one with [`FunctionSignatureOptions::new`] and the
+/// `with_*` methods.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FunctionSignatureOptions {
+    /// Omits the signature from the signature list of a "No matching signature"
+    /// error; when no visible signature is left, the error is "Function not
+    /// found". A hidden signature still resolves a matching call. Default `false`.
+    pub is_hidden: bool,
+    /// Makes the analyzer never select the signature: a call that only it would
+    /// match fails as if it were not registered. Default `false`.
+    pub is_internal: bool,
+    /// Language features that must all be enabled for the signature to be chosen
+    /// (see [`Module::set_language_version`] and
+    /// [`Module::enable_only_language_features`]); otherwise the analyzer
+    /// skips it and tries the other overloads. Default empty.
+    pub required_language_features: Vec<LanguageFeature>,
+}
+
+impl FunctionSignatureOptions {
+    /// Options that leave the signature's behavior unchanged.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`is_hidden`](Self::is_hidden).
+    #[must_use]
+    pub const fn with_is_hidden(mut self, value: bool) -> Self {
+        self.is_hidden = value;
+        self
+    }
+
+    /// Sets [`is_internal`](Self::is_internal).
+    #[must_use]
+    pub const fn with_is_internal(mut self, value: bool) -> Self {
+        self.is_internal = value;
+        self
+    }
+
+    /// Adds a language feature the signature requires.
+    #[must_use]
+    pub fn with_required_language_feature(mut self, feature: LanguageFeature) -> Self {
+        self.required_language_features.push(feature);
+        self
+    }
+
+    /// Whether this equals the defaults, so the plain constructor can be used.
+    fn is_default(&self) -> bool {
+        *self == Self::default()
     }
 }
 
@@ -2927,7 +3022,19 @@ impl Module {
             let result_arg = self.build_argument_type(type_factory, &signature.return_type)?;
             let argument_ptrs =
                 self.build_argument_types(type_factory, &signature.arguments, handles)?;
-            let handle = self.new_function_signature(result_arg.ptr(), &argument_ptrs)?;
+            let handle = if signature.options.is_default() {
+                self.new_function_signature(result_arg.ptr(), &argument_ptrs)?
+            } else {
+                let options = self.new_function_signature_options(&signature.options)?;
+                let handle = self.new_function_signature_with_options(
+                    result_arg.ptr(),
+                    &argument_ptrs,
+                    options.ptr(),
+                )?;
+                // The signature references its options by raw pointer.
+                handles.push(options);
+                handle
+            };
             signature_ptrs.push(handle.ptr());
             handles.push(result_arg);
             handles.push(handle);
@@ -3024,6 +3131,75 @@ impl Module {
             SVC_FUNCTION_SIGNATURE,
             MID_FREE_FUNCTION_SIGNATURE,
         )
+    }
+
+    /// Builds a `FunctionSignature` carrying a `FunctionSignatureOptions`
+    /// (`NewFunctionSignature2`: result, arguments, context id, options).
+    fn new_function_signature_with_options(
+        &mut self,
+        result_type: u64,
+        argument_types: &[u64],
+        options: u64,
+    ) -> Result<Handle, Error> {
+        let mut req = Vec::new();
+        pb::append_handle(&mut req, 1, result_type);
+        for &argument in argument_types {
+            pb::append_handle(&mut req, 2, argument);
+        }
+        pb::append_handle(&mut req, 4, options);
+        self.acquire_handle(
+            SVC_FUNCTION_SIGNATURE,
+            MID_NEW_FUNCTION_SIGNATURE_WITH_OPTIONS,
+            &req,
+            SVC_FUNCTION_SIGNATURE,
+            MID_FREE_FUNCTION_SIGNATURE,
+        )
+    }
+
+    /// Builds a `FunctionSignatureOptions` and applies each setting through its
+    /// setter (the object has no field-wise constructor).
+    fn new_function_signature_options(
+        &mut self,
+        options: &FunctionSignatureOptions,
+    ) -> Result<Handle, Error> {
+        let handle = self.acquire_handle(
+            SVC_FUNCTION_SIGNATURE_OPTIONS,
+            MID_NEW_FUNCTION_SIGNATURE_OPTIONS,
+            &[],
+            SVC_FUNCTION_SIGNATURE_OPTIONS,
+            MID_FREE_FUNCTION_SIGNATURE_OPTIONS,
+        )?;
+        let flags = [
+            (
+                MID_FUNCTION_SIGNATURE_OPTIONS_SET_IS_HIDDEN,
+                options.is_hidden,
+            ),
+            (
+                MID_FUNCTION_SIGNATURE_OPTIONS_SET_IS_INTERNAL,
+                options.is_internal,
+            ),
+        ];
+        for (mid, value) in flags {
+            if value {
+                let mut req = Vec::new();
+                pb::append_handle(&mut req, 1, handle.ptr());
+                pb::append_bool(&mut req, 2, value);
+                let resp = self.invoke(SVC_FUNCTION_SIGNATURE_OPTIONS, mid, &req)?;
+                check_error(&resp)?;
+            }
+        }
+        for feature in &options.required_language_features {
+            let mut req = Vec::new();
+            pb::append_handle(&mut req, 1, handle.ptr());
+            pb::append_int32(&mut req, 2, feature.feature_id());
+            let resp = self.invoke(
+                SVC_FUNCTION_SIGNATURE_OPTIONS,
+                MID_FUNCTION_SIGNATURE_OPTIONS_ADD_REQUIRED_FEATURE,
+                &req,
+            )?;
+            check_error(&resp)?;
+        }
+        Ok(handle)
     }
 
     /// Builds a `Function` named `name` with the given `mode`, carrying every

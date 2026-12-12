@@ -372,3 +372,10 @@ fn colliding_catalog_names_are_errors_and_do_not_poison() {
 fn function_options_change_analysis() {
     common::assert_function_options_change_analysis(Module::new_native_ffi);
 }
+
+/// Each exposed `FunctionSignatureOptions` field changes which overload the
+/// analyzer picks (or reports).
+#[test]
+fn function_signature_options_change_analysis() {
+    common::assert_function_signature_options_change_analysis(Module::new_native_ffi);
+}

@@ -27,6 +27,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `FunctionSignatureOptions` for catalog function signatures (#215), attached with
+  `SignatureDef::with_options` (`#[non_exhaustive]`, `Default`, `with_*` builders).
+  `is_hidden` leaves the signature out of a "No matching signature" error's
+  signature list (a call it matches still resolves; with no visible signature the
+  error becomes "Function not found"), `is_internal` makes the analyzer never
+  select the signature, and `required_language_features` (via
+  `with_required_language_feature`, all must be enabled) skips the signature and
+  tries the other overloads unless every feature is on under the `Module`'s
+  language version / `enable_only_language_features` /
+  `disable_language_features`. `is_deprecated` is not exposed: it behaves exactly
+  like `is_hidden`. Non-breaking: `SignatureDef::new` and the `FunctionDef`
+  shortcuts are unchanged, and default options send the same request as before.
 - `FunctionKind::Analytic` and `FunctionOptions` for catalog functions (#214).
   An analytic function is called as `f(x) OVER (...)` and fails without `OVER`;
   it implies `supports_over_clause`. `FunctionDef::with_options` attaches a

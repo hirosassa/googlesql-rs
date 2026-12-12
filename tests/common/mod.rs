@@ -8,9 +8,10 @@
 
 use googlesql::{
     Catalog, ColumnDef, ColumnType, ConstantDef, ConstantValue, EnumDef, EnumValue, Error,
-    FunctionDef, FunctionKind, FunctionOptions, GraphEdgeTableDef, GraphLabelDef,
-    GraphNodeReferenceDef, GraphNodeTableDef, GraphPropertyDef, Module, NamedCatalog, NamedType,
-    ProcedureDef, PropertyGraphDef, TableDef, TvfDef,
+    FunctionDef, FunctionKind, FunctionOptions, FunctionSignatureOptions, GraphEdgeTableDef,
+    GraphLabelDef, GraphNodeReferenceDef, GraphNodeTableDef, GraphPropertyDef, LanguageFeature,
+    LanguageVersion, Module, NamedCatalog, NamedType, ProcedureDef, PropertyGraphDef, SignatureDef,
+    TableDef, TvfDef,
 };
 
 /// Stack of the analysis thread, in KiB: 512 MiB unless `GOOGLESQL_TEST_STACK_KB`
@@ -851,5 +852,140 @@ fn assert_scalar_over_is_rejected(module: &mut Module) {
     assert!(
         module.analyze_statement("SELECT 1").is_ok(),
         "the module must survive a scalar function registered with OVER"
+    );
+}
+
+/// Two-overload `f`: `f(INT64) -> INT64` (carrying `options`) and
+/// `f(STRING) -> STRING`.
+fn overloaded_function(options: FunctionSignatureOptions) -> Catalog {
+    let function = FunctionDef::new("f")
+        .with_signature(
+            SignatureDef::new([ColumnType::Int64], ColumnType::Int64).with_options(options),
+        )
+        .with_signature(SignatureDef::new([ColumnType::String], ColumnType::String));
+    Catalog {
+        functions: vec![function],
+        ..Catalog::default()
+    }
+}
+
+/// The analyzer's verdict on `sql` against `catalog`: the single output column
+/// type, or the error message with newlines flattened.
+fn signature_verdict(module: &mut Module, sql: &str, catalog: &Catalog) -> Result<String, String> {
+    module
+        .analyze_output_columns_in(sql, catalog)
+        .map(|columns| format!("{columns:?}"))
+        .map_err(|error| error.to_string().replace('\n', " | "))
+}
+
+/// Asserts that each exposed `FunctionSignatureOptions` field changes what the
+/// analyzer picks, with the same verdicts on every backend, and that options do
+/// not interact with the catalog's name-collision checks.
+pub fn assert_function_signature_options_change_analysis(new: fn() -> Result<Module, Error>) {
+    use LanguageFeature::{NumericType, Qualify};
+
+    let mut module = new().expect("construct the module");
+    let options = FunctionSignatureOptions::new;
+    let by_int = "SELECT f(1) AS x";
+    let by_string = "SELECT f('a') AS x";
+    let by_double = "SELECT f(1.5) AS x";
+
+    // Default options behave like no options.
+    let plain = overloaded_function(options());
+    assert!(
+        signature_verdict(&mut module, by_int, &plain).is_ok_and(|v| v.contains("INT64")),
+        "default options must keep the INT64 overload"
+    );
+
+    // is_hidden: still resolves, but is left out of the error's signature list.
+    let hidden = overloaded_function(options().with_is_hidden(true));
+    assert!(
+        signature_verdict(&mut module, by_int, &hidden).is_ok_and(|v| v.contains("INT64")),
+        "a hidden signature still resolves a matching call"
+    );
+    let error = signature_verdict(&mut module, by_double, &hidden).expect_err("no overload");
+    assert!(error.contains("Signature: F(STRING)"), "got {error}");
+    assert!(!error.contains("Signature: F(INT64)"), "got {error}");
+    let only_hidden = Catalog {
+        functions: vec![
+            FunctionDef::new("f").with_signature(
+                SignatureDef::new([ColumnType::Int64], ColumnType::Int64)
+                    .with_options(options().with_is_hidden(true)),
+            ),
+        ],
+        ..Catalog::default()
+    };
+    let error = signature_verdict(&mut module, by_string, &only_hidden).expect_err("no overload");
+    assert!(error.contains("Function not found"), "got {error}");
+
+    // is_internal: never selected.
+    let internal = overloaded_function(options().with_is_internal(true));
+    let error = signature_verdict(&mut module, by_int, &internal).expect_err("INT64 is internal");
+    assert!(error.contains("No matching signature"), "got {error}");
+    assert!(
+        signature_verdict(&mut module, by_string, &internal).is_ok_and(|v| v.contains("STRING")),
+        "the public overload still resolves"
+    );
+
+    // required_language_features: chosen only while every feature is enabled.
+    let required = overloaded_function(
+        options()
+            .with_required_language_feature(NumericType)
+            .with_required_language_feature(Qualify),
+    );
+    let int_is_chosen = |module: &mut Module, catalog: &Catalog| {
+        signature_verdict(module, by_int, catalog).is_ok_and(|v| v.contains("INT64"))
+    };
+    assert!(
+        int_is_chosen(&mut module, &required),
+        "all features are on by default"
+    );
+    module.enable_only_language_features(&[NumericType]);
+    assert!(!int_is_chosen(&mut module, &required), "Qualify is missing");
+    module.enable_only_language_features(&[NumericType, Qualify]);
+    assert!(
+        int_is_chosen(&mut module, &required),
+        "both features are on"
+    );
+    module.disable_language_features(&[Qualify]);
+    assert!(
+        !int_is_chosen(&mut module, &required),
+        "Qualify is disabled"
+    );
+    // A language version turns on exactly the features it shipped with: QUALIFY
+    // arrived in 1.3 (NUMERIC is in no version's set, so it is left out here).
+    module.disable_language_features(&[]);
+    let qualify_only = overloaded_function(options().with_required_language_feature(Qualify));
+    module.set_language_version(LanguageVersion::V1_0);
+    assert!(
+        !int_is_chosen(&mut module, &qualify_only),
+        "V1_0 predates QUALIFY"
+    );
+    module.set_language_version(LanguageVersion::V1_3);
+    assert!(
+        int_is_chosen(&mut module, &qualify_only),
+        "V1_3 includes QUALIFY"
+    );
+
+    // Options do not change the name: a colliding name is still rejected up
+    // front, and the module survives it.
+    let colliding = Catalog {
+        functions: vec![
+            FunctionDef::scalar("f", [ColumnType::Int64], ColumnType::Int64).with_signature(
+                SignatureDef::new([ColumnType::String], ColumnType::String)
+                    .with_options(options().with_is_hidden(true)),
+            ),
+            FunctionDef::scalar("F", [ColumnType::Int64], ColumnType::Int64),
+        ],
+        ..Catalog::default()
+    };
+    let result = module.analyze_statement_in("SELECT 1", &colliding);
+    assert!(
+        matches!(&result, Err(Error::Protocol(_))),
+        "a duplicate name must stay an Error::Protocol, got {result:?}"
+    );
+    assert!(
+        module.analyze_statement("SELECT 1").is_ok(),
+        "the module must survive the rejected catalog"
     );
 }
