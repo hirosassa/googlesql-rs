@@ -16,7 +16,7 @@
     reason = "test code: a failed setup step should surface as a panic"
 )]
 
-use googlesql::{ErrorMessageMode, Module};
+use googlesql::{ColumnDef, ColumnType, ErrorMessageMode, Module, NameResolutionMode, TableDef};
 
 mod common;
 
@@ -127,5 +127,66 @@ fn native_ffi_error_message_modes_match_wasmtime() {
             format!("{expected:?}"),
             "error rendering differs for {mode:?}",
         );
+    }
+}
+
+/// Name-resolution mode and reservable keywords reach the guest through the ABI,
+/// so every observable result must match the wasmtime baseline.
+#[test]
+fn native_ffi_language_options_settings_match_wasmtime() {
+    let tables = vec![TableDef {
+        name: "t".to_string(),
+        columns: vec![
+            ColumnDef {
+                name: "a".to_string(),
+                ty: ColumnType::Array(Box::new(ColumnType::Int64)),
+            },
+            ColumnDef {
+                name: "b".to_string(),
+                ty: ColumnType::Int64,
+            },
+        ],
+    }];
+
+    for mode in [NameResolutionMode::Default, NameResolutionMode::Strict] {
+        let mut engine = Module::new_native_ffi().expect("construct the engine under test");
+        let mut wasmtime = Module::new().expect("construct the wasmtime module");
+        engine.set_name_resolution_mode(mode);
+        wasmtime.set_name_resolution_mode(mode);
+
+        let sql = "SELECT b FROM t, UNNEST(a)";
+        assert_eq!(
+            format!("{:?}", engine.analyze_output_columns(sql, &tables)),
+            format!("{:?}", wasmtime.analyze_output_columns(sql, &tables)),
+            "name resolution differs for {mode:?}",
+        );
+    }
+
+    let configure: [fn(&mut Module); 4] = [
+        |_| {},
+        |m| m.enable_reservable_keyword("GRAPH_TABLE", true),
+        |m| m.enable_all_reservable_keywords(true),
+        |m| m.enable_reservable_keyword("SELECT", true),
+    ];
+    for configure in configure {
+        let mut engine = Module::new_native_ffi().expect("construct the engine under test");
+        let mut wasmtime = Module::new().expect("construct the wasmtime module");
+        configure(&mut engine);
+        configure(&mut wasmtime);
+
+        let sql = "SELECT 1 AS GRAPH_TABLE";
+        // Twice, since a parse must not drop the setting for what follows.
+        for _ in 0..2 {
+            assert_eq!(
+                format!("{:?}", engine.parse_statement(sql).err()),
+                format!("{:?}", wasmtime.parse_statement(sql).err()),
+                "parse differs",
+            );
+            assert_eq!(
+                format!("{:?}", engine.analyze_statement(sql).err()),
+                format!("{:?}", wasmtime.analyze_statement(sql).err()),
+                "analyze differs",
+            );
+        }
     }
 }

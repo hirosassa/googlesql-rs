@@ -17,6 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   enum (`WithPayload`, `OneLine`, `MultiLineWithCaret`): selects how analysis
   errors render their message. The default matches `OneLine` (`... [at line:col]`);
   `MultiLineWithCaret` appends the source line and a caret.
+- `Module::set_name_resolution_mode()` and the `#[non_exhaustive]`
+  `NameResolutionMode` enum (`Default`, `Strict`): `Strict` rejects an alias used
+  without a qualifier, e.g. `SELECT b FROM t, UNNEST(a)`.
+- `Module::enable_reservable_keyword()` and
+  `Module::enable_all_reservable_keywords()`: reserve (or unreserve) keywords such
+  as `GRAPH_TABLE` for both parsing and analysis. A keyword `GoogleSQL` does not
+  allow to be reserved is reported as an error on the next parse or analysis.
 
 ### Fixed
 

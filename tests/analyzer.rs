@@ -12,8 +12,8 @@ use googlesql::{
     Catalog, ColumnDef, ColumnType, ConstantDef, ConstantValue, EnumDef, EnumValue, Error,
     ErrorMessageMode, FunctionDef, FunctionKind, GraphEdgeTableDef, GraphLabelDef,
     GraphNodeReferenceDef, GraphNodeTableDef, GraphPropertyDef, LanguageFeature, Module,
-    NamedCatalog, NamedType, ProcedureDef, ProductMode, PropertyGraphDef, QueryParameter,
-    StatementKind, StructField, TableDef, TvfArgument, TvfDef,
+    NameResolutionMode, NamedCatalog, NamedType, ProcedureDef, ProductMode, PropertyGraphDef,
+    QueryParameter, StatementKind, StructField, TableDef, TvfArgument, TvfDef,
 };
 
 #[test]
@@ -2320,4 +2320,162 @@ fn error_message_mode_can_be_switched_back() {
     module.set_error_message_mode(ErrorMessageMode::OneLine);
     let err = analysis_error_in(&mut module);
     assert_eq!(err.message(), "Table not found: missing_table [at 2:6]");
+}
+
+fn name_resolution_tables() -> Vec<TableDef> {
+    vec![TableDef {
+        name: "t".to_string(),
+        columns: vec![
+            ColumnDef {
+                name: "a".to_string(),
+                ty: ColumnType::Array(Box::new(ColumnType::Int64)),
+            },
+            ColumnDef {
+                name: "b".to_string(),
+                ty: ColumnType::Int64,
+            },
+        ],
+    }]
+}
+
+// `a` is both a column of `t` and the alias of its UNNEST; only the strict mode
+// insists on a qualifier for `b`'s sibling names.
+const AMBIGUOUS_NAME_SQL: &str = "SELECT b FROM t, UNNEST(a)";
+
+#[test]
+fn name_resolution_mode_defaults_to_permissive() {
+    let mut module = Module::new().unwrap();
+
+    module
+        .analyze_output_columns(AMBIGUOUS_NAME_SQL, &name_resolution_tables())
+        .unwrap();
+}
+
+#[test]
+fn strict_name_resolution_rejects_unqualified_alias() {
+    let mut module = Module::new().unwrap();
+    module.set_name_resolution_mode(NameResolutionMode::Strict);
+
+    let err = module
+        .analyze_output_columns(AMBIGUOUS_NAME_SQL, &name_resolution_tables())
+        .unwrap_err();
+
+    assert!(
+        err.to_string().contains("strict name resolution mode"),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn name_resolution_mode_can_be_switched_back_to_default() {
+    let mut module = Module::new().unwrap();
+    module.set_name_resolution_mode(NameResolutionMode::Strict);
+    assert!(
+        module
+            .analyze_output_columns(AMBIGUOUS_NAME_SQL, &name_resolution_tables())
+            .is_err()
+    );
+
+    module.set_name_resolution_mode(NameResolutionMode::Default);
+    module
+        .analyze_output_columns(AMBIGUOUS_NAME_SQL, &name_resolution_tables())
+        .unwrap();
+}
+
+// GRAPH_TABLE is a reservable keyword that is not reserved by default.
+const RESERVABLE_SQL: &str = "SELECT 1 AS GRAPH_TABLE";
+
+#[test]
+fn reservable_keyword_is_unreserved_by_default() {
+    let mut module = Module::new().unwrap();
+
+    module.parse_statement(RESERVABLE_SQL).unwrap();
+    module.analyze_statement(RESERVABLE_SQL).unwrap();
+}
+
+#[test]
+fn enabling_reservable_keyword_reserves_it_for_parse_and_analyze() {
+    let mut module = Module::new().unwrap();
+    module.enable_reservable_keyword("GRAPH_TABLE", true);
+
+    assert!(module.analyze_statement(RESERVABLE_SQL).is_err());
+    assert!(module.parse_statement(RESERVABLE_SQL).is_err());
+}
+
+#[test]
+fn reserved_keyword_survives_repeated_parses_and_later_analysis() {
+    // Parsing consumes the reserved set of a shared LanguageOptions handle, so
+    // the setting must hold across several parses and a following analysis.
+    let mut module = Module::new().unwrap();
+    module.enable_reservable_keyword("GRAPH_TABLE", true);
+
+    for _ in 0..3 {
+        assert!(module.parse_statement(RESERVABLE_SQL).is_err());
+    }
+    assert!(module.analyze_statement(RESERVABLE_SQL).is_err());
+}
+
+#[test]
+fn reservable_keyword_can_be_unreserved_again() {
+    let mut module = Module::new().unwrap();
+    module.enable_reservable_keyword("GRAPH_TABLE", true);
+    assert!(module.analyze_statement(RESERVABLE_SQL).is_err());
+
+    module.enable_reservable_keyword("GRAPH_TABLE", false);
+    module.analyze_statement(RESERVABLE_SQL).unwrap();
+    module.parse_statement(RESERVABLE_SQL).unwrap();
+}
+
+#[test]
+fn reservable_keyword_is_case_insensitive() {
+    let mut module = Module::new().unwrap();
+    module.enable_reservable_keyword("graph_table", true);
+
+    assert!(module.analyze_statement(RESERVABLE_SQL).is_err());
+}
+
+#[test]
+fn non_reservable_keyword_is_an_error_on_next_use() {
+    let mut module = Module::new().unwrap();
+    module.enable_reservable_keyword("SELECT", true);
+
+    let err = module.analyze_statement("SELECT 1").unwrap_err();
+    assert!(
+        err.to_string().contains("Invalid keyword SELECT"),
+        "unexpected error: {err}"
+    );
+    assert!(module.parse_statement("SELECT 1").is_err());
+}
+
+#[test]
+fn enable_all_reservable_keywords_reserves_every_one() {
+    let mut module = Module::new().unwrap();
+    module.enable_all_reservable_keywords(true);
+
+    assert!(module.analyze_statement(RESERVABLE_SQL).is_err());
+    assert!(module.parse_statement(RESERVABLE_SQL).is_err());
+}
+
+#[test]
+fn per_keyword_call_refines_enable_all_when_made_afterwards() {
+    let mut module = Module::new().unwrap();
+    module.enable_all_reservable_keywords(true);
+    module.enable_reservable_keyword("GRAPH_TABLE", false);
+
+    module.analyze_statement(RESERVABLE_SQL).unwrap();
+    // The other reservable keywords stay reserved.
+    assert!(
+        module
+            .analyze_statement("SELECT 1 AS MATCH_RECOGNIZE")
+            .is_err()
+    );
+}
+
+#[test]
+fn enable_all_supersedes_earlier_per_keyword_calls() {
+    let mut module = Module::new().unwrap();
+    module.enable_reservable_keyword("GRAPH_TABLE", true);
+    module.enable_all_reservable_keywords(false);
+
+    module.analyze_statement(RESERVABLE_SQL).unwrap();
 }
