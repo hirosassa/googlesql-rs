@@ -1160,6 +1160,14 @@ impl Module {
     /// keyword makes the next parse or analysis fail with an error. A later call
     /// for the same keyword replaces the earlier one. The setting applies to every
     /// subsequent parse and analysis.
+    ///
+    /// # Memory
+    ///
+    /// While any reservable keyword is configured, every parse builds a fresh
+    /// `LanguageOptions` handle that is not freed until this [`Module`] is
+    /// dropped, so parsing in a loop on a long-lived `Module` grows its memory.
+    /// For heavy parsing, use a separate `Module` without reserved keywords, or
+    /// recreate the configured one periodically. Analysis is unaffected.
     pub fn enable_reservable_keyword(&mut self, keyword: &str, reserved: bool) {
         self.set_reservable_keyword_raw(keyword, reserved);
     }
@@ -1168,6 +1176,14 @@ impl Module {
     ///
     /// Supersedes any earlier [`enable_reservable_keyword`](Self::enable_reservable_keyword)
     /// calls; call that afterwards to refine individual keywords.
+    ///
+    /// # Memory
+    ///
+    /// While reservable keywords are configured, every parse builds a fresh
+    /// `LanguageOptions` handle that is not freed until this [`Module`] is
+    /// dropped, so parsing in a loop on a long-lived `Module` grows its memory.
+    /// For heavy parsing, use a separate `Module` without reserved keywords, or
+    /// recreate the configured one periodically. Analysis is unaffected.
     pub fn enable_all_reservable_keywords(&mut self, reserved: bool) {
         self.set_all_reservable_keywords_raw(reserved);
     }

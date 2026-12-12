@@ -433,8 +433,9 @@ impl Module {
     /// identically on every backend), which would silently drop the setting for
     /// later parses and analyses sharing the cached handle. So when reservable
     /// keywords are configured, parses get a fresh uncached handle each time;
-    /// otherwise this is the cached one. Fresh handles are reclaimed with the
-    /// `Store`, like the cache's own.
+    /// otherwise this is the cached one. A fresh handle is never freed before the
+    /// `Store` is dropped, so memory grows with every parse while keywords are
+    /// configured (the documented trade-off of the keyword setters).
     pub(crate) fn parser_language_options(&mut self) -> Result<u64, Error> {
         if self.all_reservable_keywords.is_some() || !self.reservable_keywords.is_empty() {
             self.build_language_options()

@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Module::enable_all_reservable_keywords()`: reserve (or unreserve) keywords such
   as `GRAPH_TABLE` for both parsing and analysis. A keyword `GoogleSQL` does not
   allow to be reserved is reported as an error on the next parse or analysis.
+  While keywords are reserved, each parse allocates a handle that is only freed
+  when the `Module` is dropped; avoid heavy parsing on such a long-lived `Module`.
 
 ### Fixed
 
