@@ -89,10 +89,11 @@ compile_error!(
 
 pub use analyzer::{
     ArgumentType, Catalog, ColumnDef, ColumnType, ConstantDef, ConstantValue, EnumDef, EnumValue,
-    ErrorMessageMode, FunctionDef, FunctionKind, FunctionOptions, GraphEdgeTableDef, GraphLabelDef,
-    GraphNodeReferenceDef, GraphNodeTableDef, GraphPropertyDef, LanguageFeature, LanguageVersion,
-    NameResolutionMode, NamedCatalog, NamedType, ProcedureDef, ProductMode, PropertyGraphDef,
-    QueryParameter, SignatureDef, StatementKind, StructField, TableDef, TvfArgument, TvfDef,
+    ErrorMessageMode, FunctionDef, FunctionKind, FunctionOptions, FunctionSignatureOptions,
+    GraphEdgeTableDef, GraphLabelDef, GraphNodeReferenceDef, GraphNodeTableDef, GraphPropertyDef,
+    LanguageFeature, LanguageVersion, NameResolutionMode, NamedCatalog, NamedType, ProcedureDef,
+    ProductMode, PropertyGraphDef, QueryParameter, SignatureDef, StatementKind, StructField,
+    TableDef, TvfArgument, TvfDef,
 };
 pub use ast::{AstNode, BinaryOp, BinaryOperator, Literal, SubqueryModifier, UnaryOp};
 pub use error::{Error, ErrorLocation, SqlError, SqlErrorKind};
