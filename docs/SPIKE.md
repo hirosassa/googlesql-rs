@@ -3,6 +3,16 @@
 Target artifact: `googlesql.wasm` (14.0MB) from `goccy/googlesql-wasm` release **v0.4.0**
 Reference implementation: `googlesql_wazero.go` (the wazero host glue, ~340k lines) from the same release.
 
+> **Historical record.** This is the original investigation that led to the crate, written
+> when only the parser MVP existed. The host ABI sections (imports, exports, RPC and
+> protobuf wire formats, handle lifetimes) still describe how the engines talk to the
+> guest. The method ids, the *Implemented* / *Remaining* lists and the crate layout at the
+> end reflect the state **at the time of the spike** and are superseded: the crate now
+> also ships the formatter, the analyzer with catalogs, the resolved AST, and three
+> engines (`native-ffi` default, `wasmtime`, `native`; see the README and
+> [`NATIVE.md`](NATIVE.md)). Treat the `svc`/`mid` numbers as examples, not a reference;
+> the authoritative ids are the ones in `src/`, taken from `googlesql_wazero.go`.
+
 ## Conclusion: Option A (prebuilt wasm + a Rust WASM runtime) is feasible; the biggest risk (the C++ `env` functions) is resolved
 
 The wazero glue is a complete host-ABI reference and can be ported directly to Rust (wasmtime).
@@ -50,7 +60,7 @@ The wazero glue is a complete host-ABI reference and can be ported directly to R
 - The host registers a `CallbackHandler` (`handle(methodID, req) -> resp`) and gets a `callbackID` (i32).
 - The guest calls `callback_invoke(cbID, methodID, reqPtr, reqLen)` → the host looks up the handler by cbID, reads `req`, writes `resp` via `wasm_alloc`, and returns `ptr<<32 | len`.
 - Errors are encoded as a string in protobuf field #15.
-- **Unused in the MVP (parser only)** (no Catalog needed); required later for the Analyzer.
+- **Unused in the MVP (parser only)** (no Catalog needed); required later for the Analyzer. *(Update: the analyzer shipped without host callbacks; every engine implements `callback_invoke` as a stub returning 0 because no callback is ever registered.)*
 
 ## How protobuf is handled
 
@@ -124,13 +134,13 @@ A string result is easy to assert on, making it ideal for the final smoke test. 
 - `ParserOutput` destroy = `invoke(701,  9, append_handle(1, ptr))`
 - AST nodes are arena-owned, so they need no individual destruction (destroying ParserOutput frees the whole tree)
 
-## Implemented (as of this spike)
+## Implemented (as of this spike — historical)
 
 - `src/error.rs` — `Error` (thiserror)
 - `src/runtime.rs` — `Module` (wasmtime): `new/alloc/free/write/read/invoke`. WASI reactor + env stubs + callback + `_initialize` implemented
 - `tests/runtime.rs` — instantiation + memory roundtrip, and a live RPC (NewParserOptions). **2 passing, clippy clean**
 
-## Remaining implementation (to complete the MVP)
+## Remaining implementation (to complete the MVP — historical, all done)
 
 1. `src/pb.rs` — minimal encode/decode for the wire-format above (TDD: start from unit tests)
 2. `src/parser.rs` — `Module::parse_statement(sql)`:
@@ -138,7 +148,7 @@ A string result is easy to assert on, making it ideal for the final smoke test. 
    → canonical SQL string. Destroy the acquired handles (700,12 / 701,9).
 3. `tests/parser.rs` — `"SELECT 1"` parse→unparse returns canonical SQL / `"SELECT FROM"` returns `Err`
 
-## Rust crate layout (MVP)
+## Rust crate layout (MVP — historical; see `src/` for the current layout)
 
 - `src/pb.rs` — minimal protobuf wire encode/decode (append string/handle, read handle/string/field#15 error)
 - `src/runtime.rs` — wasmtime host (engine/store/instance, WASI reactor, env stubs, wasmify callback, alloc/free/invoke)

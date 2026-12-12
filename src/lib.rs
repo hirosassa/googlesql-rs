@@ -1,12 +1,13 @@
 //! Rust bindings for `GoogleSQL` (`ZetaSQL`).
 //!
-//! Drives the prebuilt WebAssembly module published by goccy/googlesql-wasm on
-//! top of wasmtime, so you get `GoogleSQL`'s parser, formatter, and analyzer
-//! without building the C++ library or writing any `unsafe` FFI.
+//! Drives the prebuilt `GoogleSQL` engine published by goccy/googlesql-wasm (by
+//! default a prebuilt native library, or the WebAssembly module on wasmtime), so
+//! you get `GoogleSQL`'s parser, formatter, and analyzer without building the C++
+//! library or writing any `unsafe` FFI.
 //!
 //! # Quick start
 //!
-//! Everything hangs off a single [`Module`], which owns the wasm instance.
+//! Everything hangs off a single [`Module`], which owns the engine instance.
 //! Create one and reuse it across queries:
 //!
 //! ```rust,no_run
@@ -39,6 +40,13 @@
 //!   ([`Module::analyze_output_columns`] → [`OutputColumn`]), find the tables and
 //!   columns it reads ([`Module::referenced_tables`] → [`TableRef`]), or walk its
 //!   fully typed resolved AST ([`Module::resolved_tree`] → [`ResolvedNode`]).
+//!   Beyond tables, a [`Catalog`] can carry user-defined functions
+//!   ([`FunctionDef`], with overloads and templated arguments), table-valued
+//!   functions, constants, procedures and types; pass it to the `*_in` methods
+//!   (e.g. [`Module::analyze_output_columns_in`]).
+//! - **Configure** the analyzer and parser — language version and features,
+//!   reservable keywords, name-resolution and product modes, and error message
+//!   rendering (see [`Module::set_language_version`] and its neighbours).
 //!
 //! # Errors
 //!
