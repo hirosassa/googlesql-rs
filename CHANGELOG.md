@@ -27,6 +27,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `FunctionKind::Analytic` and `FunctionOptions` for catalog functions (#214).
+  An analytic function is called as `f(x) OVER (...)` and fails without `OVER`;
+  it implies `supports_over_clause`. `FunctionDef::with_options` attaches a
+  `FunctionOptions` (`#[non_exhaustive]`, `Default`, `with_*` builders) holding the
+  flags whose effect shows up in analysis: `supports_over_clause`,
+  `supports_window_framing`, `supports_distinct_modifier`,
+  `supports_null_handling_modifier`, `supports_limit`, `supports_order_by`,
+  `supports_having_modifier`, `supports_where_modifier`,
+  `supports_group_by_modifier`, `supports_safe_error_mode`,
+  `hide_supported_signatures` and `sql_name`. Defaults match `GoogleSQL`'s, so
+  existing `FunctionDef` code is unchanged. A scalar function with
+  `supports_over_clause` is rejected up front with `Error::Protocol` (it would
+  abort the guest).
 - `ArgumentType` (`Fixed`, `Any(n)`, `ArrayAny(n)`, `ProtoAny`, `StructAny`,
   `EnumAny`, `Arbitrary`, `RangeAny`; `#[non_exhaustive]`): `SignatureDef` and
   `FunctionDef::scalar`/`aggregate` accept templated argument and return types

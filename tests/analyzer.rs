@@ -2871,3 +2871,10 @@ fn colliding_function_names_are_errors_and_do_not_poison() {
 fn colliding_catalog_names_are_errors_and_do_not_poison() {
     common::assert_colliding_catalog_names_are_errors(Module::new);
 }
+
+/// `FunctionKind::Analytic` and the `FunctionOptions` flags change what the
+/// analyzer accepts, and a scalar function with OVER is an error, not an abort.
+#[test]
+fn function_options_change_analysis() {
+    common::assert_function_options_change_analysis(Module::new);
+}
