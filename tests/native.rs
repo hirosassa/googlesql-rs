@@ -15,7 +15,10 @@
     reason = "test code: a failed setup step should surface as a panic"
 )]
 
-use googlesql::{ColumnDef, ColumnType, ErrorMessageMode, Module, NameResolutionMode, TableDef};
+use googlesql::{
+    ColumnDef, ColumnType, ErrorMessageMode, LanguageFeature, LanguageVersion, Module,
+    NameResolutionMode, TableDef,
+};
 
 mod common;
 
@@ -127,6 +130,64 @@ fn native_language_options_settings_match_wasmtime() {
                 format!("{:?}", wasmtime.analyze_statement(sql).err()),
                 "analyze differs",
             );
+        }
+    }
+}
+
+/// `SetLanguageVersion` resets the feature set inside the guest, so every
+/// observable result must match the wasmtime baseline, alone and combined with
+/// the explicit feature settings that are applied after it.
+#[test]
+fn native_language_version_matches_wasmtime() {
+    let sqls = [
+        "FROM (SELECT 1 AS a) |> SELECT a",
+        "SELECT * FROM (SELECT 1 AS a) PIVOT(SUM(a) FOR a IN (1))",
+        "SELECT ARRAY_AGG(x LIMIT 1) FROM UNNEST([1, 2]) x",
+        "SELECT CAST(1 AS NUMERIC)",
+        "SELECT 1 AS GRAPH_TABLE",
+    ];
+    let configure: [fn(&mut Module); 8] = [
+        |m| m.set_language_version(LanguageVersion::Current),
+        |m| m.set_language_version(LanguageVersion::V1_0),
+        |m| m.set_language_version(LanguageVersion::V1_1),
+        |m| m.set_language_version(LanguageVersion::V1_3),
+        |m| {
+            m.set_language_version(LanguageVersion::V1_3);
+            m.disable_language_features(&[LanguageFeature::AnalyticFunctions]);
+        },
+        |m| {
+            m.set_language_version(LanguageVersion::V1_3);
+            m.enable_only_language_features(&[LanguageFeature::NumericType]);
+        },
+        |m| {
+            m.set_language_version(LanguageVersion::V1_3);
+            m.enable_reservable_keyword("GRAPH_TABLE", true);
+        },
+        |m| {
+            m.set_language_version(LanguageVersion::V1_3);
+            m.set_name_resolution_mode(NameResolutionMode::Strict);
+        },
+    ];
+    for (i, configure) in configure.into_iter().enumerate() {
+        let mut engine = Module::new_native().expect("construct the engine under test");
+        let mut wasmtime = Module::new().expect("construct the wasmtime module");
+        configure(&mut engine);
+        configure(&mut wasmtime);
+
+        for sql in sqls {
+            // Twice, since a parse must not drop the setting for what follows.
+            for _ in 0..2 {
+                assert_eq!(
+                    format!("{:?}", engine.parse_statement(sql).err()),
+                    format!("{:?}", wasmtime.parse_statement(sql).err()),
+                    "parse differs for config {i}: {sql}",
+                );
+                assert_eq!(
+                    format!("{:?}", engine.analyze_statement(sql).err()),
+                    format!("{:?}", wasmtime.analyze_statement(sql).err()),
+                    "analyze differs for config {i}: {sql}",
+                );
+            }
         }
     }
 }

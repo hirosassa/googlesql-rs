@@ -28,6 +28,7 @@ const MID_SET_PRODUCT_MODE: i32 = 28;
 const MID_SET_NAME_RESOLUTION_MODE: i32 = 27;
 const MID_ENABLE_RESERVABLE_KEYWORD: i32 = 9;
 const MID_ENABLE_ALL_RESERVABLE_KEYWORDS: i32 = 5;
+const MID_SET_LANGUAGE_VERSION: i32 = 16;
 
 /// `ProductMode::PRODUCT_INTERNAL`: the default type surface (e.g. `DOUBLE`,
 /// `INT64`). `GoogleSQL` numbers its `ProductMode` enum from 1, so this is 1, not 0.
@@ -106,6 +107,11 @@ pub struct Module {
     /// [`Module::language_options`] (re)builds its handle. Set by
     /// [`Module::set_name_resolution_mode`](crate::Module::set_name_resolution_mode).
     name_resolution_mode: i32,
+    /// The `LanguageVersion` wire value applied before the feature mode when
+    /// [`Module::language_options`] (re)builds its handle, or `None` (the default)
+    /// to leave the feature set to the mode alone. Set by
+    /// [`Module::set_language_version`](crate::Module::set_language_version).
+    language_version: Option<i32>,
     /// Blanket `EnableAllReservableKeywords` setting, applied before the
     /// per-keyword overrides, or `None` to leave `GoogleSQL`'s default in place.
     all_reservable_keywords: Option<bool>,
@@ -320,6 +326,7 @@ impl Module {
             language_feature_mode: LanguageFeatureMode::Maximum(Vec::new()),
             product_mode: PRODUCT_MODE_INTERNAL,
             name_resolution_mode: NAME_RESOLUTION_MODE_DEFAULT,
+            language_version: None,
             all_reservable_keywords: None,
             reservable_keywords: Vec::new(),
             error_message_mode: None,
@@ -450,14 +457,28 @@ impl Module {
         // Establish the optional feature set: either the maximum minus a disabled
         // list, or the minimal set plus an enabled list. Clone the small mode so
         // the `&mut self` invokes below do not borrow it during iteration.
+        //
+        // `SetLanguageVersion` resets the feature set, so it goes first: whatever
+        // the feature mode then does is explicit and wins over the version.
+        if let Some(version) = self.language_version {
+            let mut req = Vec::new();
+            pb::append_handle(&mut req, 1, ptr);
+            pb::append_int32(&mut req, 2, version);
+            let resp = self.invoke(SVC_LANGUAGE_OPTIONS, MID_SET_LANGUAGE_VERSION, &req)?;
+            crate::error::check_error(&resp)?;
+        }
         match self.language_feature_mode.clone() {
             LanguageFeatureMode::Maximum(disabled) => {
-                let resp = self.invoke(
-                    SVC_LANGUAGE_OPTIONS,
-                    MID_ENABLE_MAXIMUM_LANGUAGE_FEATURES,
-                    &pb::handle_arg(ptr),
-                )?;
-                crate::error::check_error(&resp)?;
+                // With a version in effect, enabling the maximum would undo it;
+                // the version's set is the base the disabled list subtracts from.
+                if self.language_version.is_none() {
+                    let resp = self.invoke(
+                        SVC_LANGUAGE_OPTIONS,
+                        MID_ENABLE_MAXIMUM_LANGUAGE_FEATURES,
+                        &pb::handle_arg(ptr),
+                    )?;
+                    crate::error::check_error(&resp)?;
+                }
                 // Turn off the features the caller disabled so syntax gated
                 // behind them fails to resolve.
                 for feature in disabled {
@@ -554,6 +575,14 @@ impl Module {
         }
 
         Ok(ptr)
+    }
+
+    /// Sets the `LanguageVersion` wire value and invalidates the cached
+    /// [`LanguageOptions`](Self::language_options) handle, matching
+    /// [`set_product_mode_raw`](Self::set_product_mode_raw).
+    pub(crate) const fn set_language_version_raw(&mut self, version: i32) {
+        self.language_version = Some(version);
+        self.cached_language_options = None;
     }
 
     /// The current `ProductMode` wire value, used when rendering resolved type
