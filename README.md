@@ -227,7 +227,7 @@ cargo run --example error_location
 - ✅ Parse a statement and normalize it (`parse_statement` → `canonical_sql`)
 - ✅ Parse whole scripts (`parse_script`) and iterate their statements (`parse_script_statements`)
 - ✅ Parse a bare expression (`parse_expression`) or a type declaration (`parse_type`)
-- ✅ Typed access to AST nodes (kind, byte range, child traversal), plus semantic accessors: identifier name, binary/unary operator, and literal value
+- ✅ Typed access to AST nodes (kind, byte range, child traversal), plus semantic accessors: identifier name, binary/unary operator, expression-subquery modifier (`ARRAY`/`EXISTS`/scalar), and literal value
 
 **Formatter**
 

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `AstNode::subquery_modifier()` and the `#[non_exhaustive]` `SubqueryModifier`
+  enum (`Scalar`, `Array`, `Exists`, `Value`): distinguishes `ARRAY(SELECT ...)`,
+  `EXISTS(SELECT ...)` and a plain scalar `(SELECT ...)` on `ASTExpressionSubquery`
+  nodes (`None` for every other kind). An unknown wire value is `Error::Protocol`.
+
 ## [0.4.2] - 2026-11-27
 
 ### Added

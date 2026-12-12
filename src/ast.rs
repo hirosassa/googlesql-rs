@@ -32,6 +32,9 @@ const MID_BINARY_OP: i32 = 5;
 const SVC_AST_UNARY_EXPRESSION: i32 = 514;
 const MID_UNARY_OP: i32 = 3;
 
+const SVC_AST_EXPRESSION_SUBQUERY: i32 = 186;
+const MID_SUBQUERY_MODIFIER: i32 = 3;
+
 const SVC_AST_PRINTABLE_LEAF: i32 = 397;
 const MID_LEAF_IMAGE: i32 = 1;
 const SVC_AST_BOOLEAN_LITERAL: i32 = 74;
@@ -44,6 +47,7 @@ const MID_BYTES_VALUE: i32 = 0;
 const KIND_IDENTIFIER: &str = "ASTIdentifier";
 const KIND_BINARY_EXPRESSION: &str = "ASTBinaryExpression";
 const KIND_UNARY_EXPRESSION: &str = "ASTUnaryExpression";
+const KIND_EXPRESSION_SUBQUERY: &str = "ASTExpressionSubquery";
 const KIND_INT_LITERAL: &str = "ASTIntLiteral";
 const KIND_FLOAT_LITERAL: &str = "ASTFloatLiteral";
 const KIND_BOOLEAN_LITERAL: &str = "ASTBooleanLiteral";
@@ -232,6 +236,51 @@ pub enum Literal {
     Null,
 }
 
+/// The modifier of an `ASTExpressionSubquery` node.
+///
+/// Distinguishes a plain scalar subquery `(SELECT ...)` from `ARRAY(SELECT ...)`
+/// and `EXISTS(SELECT ...)`.
+///
+/// Marked `#[non_exhaustive]` because `GoogleSQL` may add modifiers; adding a
+/// variant later must not break callers that match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SubqueryModifier {
+    /// No modifier: a plain scalar subquery, `(SELECT ...)`.
+    ///
+    /// Named `Scalar` rather than `None` so it is not confused with the
+    /// `Option::None` that [`AstNode::subquery_modifier`] returns for other nodes.
+    Scalar,
+    /// `ARRAY(SELECT ...)`.
+    Array,
+    /// `EXISTS(SELECT ...)`.
+    Exists,
+    /// The `VALUE` modifier. Not producible from SQL text: `VALUE(SELECT ...)`
+    /// parses as a function call and is rejected, so this is kept only to cover
+    /// every wire value `GoogleSQL` defines.
+    Value,
+}
+
+impl SubqueryModifier {
+    /// Maps a `GoogleSQL` `ASTExpressionSubquery::Modifier` wire value to a variant.
+    ///
+    /// Errors on an unknown value rather than defaulting, so a subquery never
+    /// reports a wrong modifier silently.
+    fn from_wire(raw: i32) -> Result<Self, Error> {
+        Ok(match raw {
+            1 => Self::Scalar,
+            2 => Self::Array,
+            3 => Self::Exists,
+            4 => Self::Value,
+            other => {
+                return Err(Error::Protocol(format!(
+                    "unknown subquery modifier {other}"
+                )));
+            }
+        })
+    }
+}
+
 /// A single node in the AST.
 #[derive(Debug, Clone)]
 pub struct AstNode {
@@ -240,6 +289,7 @@ pub struct AstNode {
     identifier: Option<String>,
     binary_operator: Option<BinaryOperator>,
     unary_operator: Option<UnaryOp>,
+    subquery_modifier: Option<SubqueryModifier>,
     literal: Option<Literal>,
     children: Vec<Self>,
 }
@@ -289,6 +339,15 @@ impl AstNode {
         self.unary_operator
     }
 
+    /// The modifier of an `ASTExpressionSubquery` node (`ARRAY(...)`, `EXISTS(...)`,
+    /// or none for a scalar subquery).
+    ///
+    /// `None` for every other node kind. See [`SubqueryModifier`].
+    #[must_use]
+    pub const fn subquery_modifier(&self) -> Option<SubqueryModifier> {
+        self.subquery_modifier
+    }
+
     /// The typed value of a literal node (`INT64`, `FLOAT64`, `BOOL`, `STRING`,
     /// `BYTES`, or `NULL`).
     ///
@@ -326,6 +385,11 @@ impl Module {
         } else {
             None
         };
+        let subquery_modifier = if kind == KIND_EXPRESSION_SUBQUERY {
+            Some(self.node_subquery_modifier(node_ptr)?)
+        } else {
+            None
+        };
         let literal = self.node_literal(&kind, node_ptr)?;
 
         let num_children = self.node_num_children(node_ptr)?;
@@ -349,6 +413,7 @@ impl Module {
             identifier,
             binary_operator,
             unary_operator,
+            subquery_modifier,
             literal,
             children,
         })
@@ -386,6 +451,16 @@ impl Module {
         let raw = pb::read_int32_at_field(&resp, 1)?
             .ok_or_else(|| Error::Protocol("unary operator not found".into()))?;
         UnaryOp::from_wire(raw)
+    }
+
+    /// Returns the modifier of an `ASTExpressionSubquery` node.
+    fn node_subquery_modifier(&mut self, node_ptr: u64) -> Result<SubqueryModifier, Error> {
+        let resp =
+            self.invoke_handle(SVC_AST_EXPRESSION_SUBQUERY, MID_SUBQUERY_MODIFIER, node_ptr)?;
+        check_error(&resp)?;
+        let raw = pb::read_int32_at_field(&resp, 1)?
+            .ok_or_else(|| Error::Protocol("subquery modifier not found".into()))?;
+        SubqueryModifier::from_wire(raw)
     }
 
     /// Returns the typed value of a literal node, or `None` for a non-literal kind.
@@ -509,5 +584,27 @@ impl Module {
         let resp = self.invoke_handle(svc, mid, ptr)?;
         check_error(&resp)?;
         Ok(pb::read_handle_at_field(&resp, 1)?)
+    }
+}
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod tests {
+    use super::SubqueryModifier;
+
+    // `VALUE` cannot be reached from SQL, so pin the whole wire table here.
+    #[test]
+    fn subquery_modifier_wire_values_map_to_their_variants() {
+        for (raw, want) in [
+            (1, SubqueryModifier::Scalar),
+            (2, SubqueryModifier::Array),
+            (3, SubqueryModifier::Exists),
+            (4, SubqueryModifier::Value),
+        ] {
+            assert_eq!(SubqueryModifier::from_wire(raw).unwrap(), want, "{raw}");
+        }
+        for raw in [0, 5, -1] {
+            assert!(SubqueryModifier::from_wire(raw).is_err(), "{raw}");
+        }
     }
 }
