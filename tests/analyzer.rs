@@ -8,6 +8,12 @@
     reason = "test code"
 )]
 
+#[expect(
+    dead_code,
+    reason = "shared with the native-engine tests, which use the rest"
+)]
+mod common;
+
 use googlesql::{
     ArgumentType, Catalog, ColumnDef, ColumnType, ConstantDef, ConstantValue, EnumDef, EnumValue,
     Error, ErrorMessageMode, FunctionDef, FunctionKind, GraphEdgeTableDef, GraphLabelDef,
@@ -2848,4 +2854,12 @@ fn template_overloads_coexist_with_fixed_ones() {
         .unwrap();
     assert_eq!(columns[0].type_name(), "STRING");
     assert_eq!(columns[1].type_name(), "BOOL");
+}
+
+/// A catalog function whose name collides with a builtin, or with another
+/// function in the same catalog, is an `Error` rather than a guest abort, and
+/// does not poison the instance.
+#[test]
+fn colliding_function_names_are_errors_and_do_not_poison() {
+    common::assert_colliding_function_names_are_errors(Module::new);
 }

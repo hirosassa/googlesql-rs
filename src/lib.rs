@@ -64,6 +64,7 @@
 mod analyzer;
 mod ast;
 mod backend;
+mod builtin_function_names;
 mod error;
 mod formatter;
 #[cfg(feature = "native")]

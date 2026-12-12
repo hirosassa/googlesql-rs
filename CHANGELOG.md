@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A catalog function named like a `GoogleSQL` builtin (`first`, `abs`, `count`,
+  `if`, ... and internal `$`-prefixed names, case-insensitive) or registered twice
+  in one catalog no longer traps the guest and poisons the `Module` (#217).
+  Analysis now fails up front with `Error::Protocol` naming the function, and the
+  `Module` stays usable. The builtin check covers the top-level catalog only (a
+  `NamedCatalog` has no builtins). Duplicate tables and constants still trap
+  (tracked in #219).
+
 ### Added
 
 - `ArgumentType` (`Fixed`, `Any(n)`, `ArrayAny(n)`, `ProtoAny`, `StructAny`,
