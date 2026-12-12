@@ -14,7 +14,7 @@
 //! analysis, and let a caller-supplied closure read the `AnalyzerOutput` before
 //! the handles are torn down (see [`Module::run_analysis`]).
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use crate::builtin_function_names::is_builtin_function_name;
 use crate::error::{Error, check_error};
@@ -959,6 +959,30 @@ pub struct GraphPropertyDef {
 /// analysis entry points. The table-only entry points (e.g.
 /// [`Module::analyze_output_columns`]) are equivalent to a `Catalog` with only
 /// tables.
+///
+/// # Names
+///
+/// Within one catalog (and separately within each sub-catalog) a name may be
+/// declared only once per namespace, compared case-insensitively (ASCII case
+/// only, as in the guest); a repeat is rejected with [`Error::Protocol`] naming
+/// the entry before any guest call, since the guest would otherwise abort and
+/// poison the [`Module`]. The namespaces are:
+///
+/// - tables and property graphs (shared: a table and a graph cannot both be `t`);
+/// - named types and enums (shared);
+/// - functions (which at the top level also must not be builtin names, see
+///   [`FunctionDef`]), constants, table functions, procedures, connections and
+///   sub-catalogs, one namespace each;
+/// - graph labels, one namespace per property graph, shared by its node and edge
+///   tables (the same label cannot be declared on two element tables).
+///
+/// The same name may appear across namespaces (a table, a constant and a
+/// function `t` coexist) and in different sub-catalogs. Unlike functions, none of
+/// these entries collide with builtin names (a table may be called `count`).
+///
+/// Not checked, because the guest does not abort on them: repeated column names
+/// (an ordinary analysis error), property names and graph element table names, and
+/// two enums sharing a value name (an `Error::Protocol` from the descriptor pool).
 #[derive(Debug, Clone, Default)]
 pub struct Catalog {
     /// User-defined tables.
@@ -1014,20 +1038,86 @@ pub struct Catalog {
     pub expression_columns: Vec<ColumnDef>,
 }
 
-/// Rejects the catalog function names that would abort the guest: a name
-/// registered twice in one catalog, and (at the root, which receives the
-/// builtins) a builtin function name. Names compare case-insensitively, as in
-/// `GoogleSQL`. Sub-catalogs hold no builtins, so only duplicates matter there.
+/// The names claimed so far in one namespace of the guest, compared
+/// case-insensitively (ASCII only, as the guest does).
 ///
-/// The guest's duplicate-name check aborts rather than returning a status, which
-/// poisons the instance for good, so this has to run before registration.
-fn check_function_names(
-    functions: &[FunctionDef],
-    catalogs: &[NamedCatalog],
-    is_root: bool,
-) -> Result<(), Error> {
-    let mut seen = HashSet::with_capacity(functions.len());
-    for function in functions {
+/// The guest's duplicate-name checks abort rather than returning a status, which
+/// poisons the instance for good, so every collision has to be caught before
+/// registration.
+struct NameScope<'a> {
+    /// Where the scope lives, for the error message (e.g. "the same catalog").
+    place: &'a str,
+    /// Lower-cased name -> kind of the entry that claimed it first.
+    claimed: HashMap<String, &'static str>,
+}
+
+impl<'a> NameScope<'a> {
+    fn new(place: &'a str) -> Self {
+        Self {
+            place,
+            claimed: HashMap::new(),
+        }
+    }
+
+    /// Claims `name` for an entry of `kind`, or says what it collides with.
+    fn claim(&mut self, kind: &'static str, name: &str) -> Result<(), Error> {
+        let Some(first) = self.claimed.insert(name.to_ascii_lowercase(), kind) else {
+            return Ok(());
+        };
+        let place = self.place;
+        Err(Error::Protocol(if first == kind {
+            format!(
+                "{kind} `{name}` is registered more than once in {place} \
+                 (names are case-insensitive)"
+            )
+        } else {
+            format!(
+                "{kind} `{name}` collides with a {first} of the same name in {place} \
+                 (names are case-insensitive)"
+            )
+        }))
+    }
+
+    fn claim_all<'n>(
+        &mut self,
+        kind: &'static str,
+        names: impl IntoIterator<Item = &'n str>,
+    ) -> Result<(), Error> {
+        names
+            .into_iter()
+            .try_for_each(|name| self.claim(kind, name))
+    }
+}
+
+/// Rejects the catalog names that would abort the guest, recursing into
+/// sub-catalogs: a name registered twice in one namespace of one catalog and,
+/// at the root (which receives the builtins), a function named like a builtin.
+///
+/// The guest keeps these namespaces apart, so a name may repeat across them
+/// (a table and a constant `t` are fine):
+///
+/// - tables and property graphs share one (`table t` + `graph T` aborts);
+/// - named types and enums share one;
+/// - functions, constants, table functions, procedures, connections and
+///   sub-catalogs each have their own;
+/// - graph labels are one namespace per graph, shared by its node and edge
+///   tables.
+///
+/// Unlike functions, none of the others collide with a builtin name, so only
+/// duplicates matter for them (and for functions in sub-catalogs, which hold no
+/// builtins). Names compare case-insensitively, as in `GoogleSQL`.
+fn check_catalog_names(contents: &CatalogContents, is_root: bool) -> Result<(), Error> {
+    const PLACE: &str = "the same catalog";
+
+    let mut relations = NameScope::new(PLACE);
+    relations.claim_all("table", contents.tables.iter().map(|t| t.name.as_str()))?;
+    for graph in contents.property_graphs {
+        relations.claim("property graph", &graph.name)?;
+        check_graph_labels(graph)?;
+    }
+
+    let mut functions = NameScope::new(PLACE);
+    for function in contents.functions {
         if is_root && is_builtin_function_name(&function.name) {
             return Err(Error::Protocol(format!(
                 "function `{}` collides with a builtin function name; \
@@ -1035,18 +1125,52 @@ fn check_function_names(
                 function.name
             )));
         }
-        if !seen.insert(function.name.to_ascii_lowercase()) {
-            return Err(Error::Protocol(format!(
-                "function `{}` is registered more than once in the same catalog \
-                 (names are case-insensitive)",
-                function.name
-            )));
-        }
+        functions.claim("function", &function.name)?;
     }
-    for sub in catalogs {
-        check_function_names(&sub.catalog.functions, &sub.catalog.catalogs, false)?;
+
+    NameScope::new(PLACE).claim_all(
+        "constant",
+        contents.constants.iter().map(|c| c.name.as_str()),
+    )?;
+    NameScope::new(PLACE).claim_all(
+        "table function",
+        contents.table_functions.iter().map(|t| t.name.as_str()),
+    )?;
+    NameScope::new(PLACE).claim_all(
+        "procedure",
+        contents.procedures.iter().map(|p| p.name.as_str()),
+    )?;
+    NameScope::new(PLACE).claim_all(
+        "connection",
+        contents.connections.iter().map(String::as_str),
+    )?;
+    let mut types = NameScope::new(PLACE);
+    types.claim_all("named type", contents.types.iter().map(|t| t.name.as_str()))?;
+    types.claim_all("enum", contents.enums.iter().map(|e| e.name.as_str()))?;
+    NameScope::new(PLACE).claim_all(
+        "sub-catalog",
+        contents.catalogs.iter().map(|c| c.name.as_str()),
+    )?;
+
+    for sub in contents.catalogs {
+        check_catalog_names(&CatalogContents::of(&sub.catalog), false)?;
     }
     Ok(())
+}
+
+/// Rejects a graph label declared twice anywhere in `graph`: the guest adds every
+/// label to one per-graph namespace, across node and edge tables alike, so a label
+/// two tables would share aborts it. (Element table and property names are not
+/// checked: repeating them does not abort.)
+fn check_graph_labels(graph: &PropertyGraphDef) -> Result<(), Error> {
+    let place = format!("property graph `{}`", graph.name);
+    let mut labels = NameScope::new(&place);
+    let node_labels = graph.node_tables.iter().flat_map(|n| &n.labels);
+    let edge_labels = graph.edge_tables.iter().flat_map(|e| &e.labels);
+    labels.claim_all(
+        "graph label",
+        node_labels.chain(edge_labels).map(|l| l.name.as_str()),
+    )
 }
 
 /// A named nested catalog: a namespace whose declarations resolve only under
@@ -2146,7 +2270,7 @@ impl Module {
         terminal: impl FnOnce(&mut Self, &str, AnalyzerCall, u64, u64) -> Result<R, Error>,
     ) -> Result<R, Error> {
         // Before any guest call: a rejected name must not leave a half-built catalog.
-        check_function_names(contents.functions, contents.catalogs, true)?;
+        check_catalog_names(&contents, true)?;
         let mut catalog_req = Vec::new();
         pb::append_string(&mut catalog_req, 1, "");
         pb::append_handle(&mut catalog_req, 2, type_factory);
