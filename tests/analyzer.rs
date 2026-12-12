@@ -13,7 +13,8 @@ use googlesql::{
     ErrorMessageMode, FunctionDef, FunctionKind, GraphEdgeTableDef, GraphLabelDef,
     GraphNodeReferenceDef, GraphNodeTableDef, GraphPropertyDef, LanguageFeature, LanguageVersion,
     Module, NameResolutionMode, NamedCatalog, NamedType, ProcedureDef, ProductMode,
-    PropertyGraphDef, QueryParameter, StatementKind, StructField, TableDef, TvfArgument, TvfDef,
+    PropertyGraphDef, QueryParameter, SignatureDef, StatementKind, StructField, TableDef,
+    TvfArgument, TvfDef,
 };
 
 #[test]
@@ -358,12 +359,11 @@ fn resolves_a_registered_scalar_function() {
     // registration the call is an unrecognized-function error.
     let catalog = Catalog {
         tables: vec![],
-        functions: vec![FunctionDef {
-            name: "my_add".to_string(),
-            arguments: vec![ColumnType::Int64, ColumnType::Int64],
-            return_type: ColumnType::Int64,
-            kind: FunctionKind::Scalar,
-        }],
+        functions: vec![FunctionDef::scalar(
+            "my_add",
+            [ColumnType::Int64, ColumnType::Int64],
+            ColumnType::Int64,
+        )],
         constants: vec![],
         parameters: vec![],
         table_functions: vec![],
@@ -400,12 +400,11 @@ fn resolves_a_registered_aggregate_function() {
                 ty: ColumnType::Int64,
             }],
         }],
-        functions: vec![FunctionDef {
-            name: "my_agg".to_string(),
-            arguments: vec![ColumnType::Int64],
-            return_type: ColumnType::Int64,
-            kind: FunctionKind::Aggregate,
-        }],
+        functions: vec![FunctionDef::aggregate(
+            "my_agg",
+            [ColumnType::Int64],
+            ColumnType::Int64,
+        )],
         constants: vec![],
         parameters: vec![],
         table_functions: vec![],
@@ -435,12 +434,11 @@ fn registered_function_type_checks_its_arguments() {
     // is declared must fail to resolve.
     let catalog = Catalog {
         tables: vec![],
-        functions: vec![FunctionDef {
-            name: "needs_int".to_string(),
-            arguments: vec![ColumnType::Int64],
-            return_type: ColumnType::Bool,
-            kind: FunctionKind::Scalar,
-        }],
+        functions: vec![FunctionDef::scalar(
+            "needs_int",
+            [ColumnType::Int64],
+            ColumnType::Bool,
+        )],
         constants: vec![],
         parameters: vec![],
         table_functions: vec![],
@@ -2614,4 +2612,52 @@ fn language_version_coexists_with_name_resolution_mode() {
             .is_err()
     );
     assert!(!accepts(&mut module, PIPE_SQL));
+}
+
+#[test]
+fn overloaded_function_picks_the_signature_by_argument_types() {
+    let mut module = Module::new().unwrap();
+    let catalog = Catalog {
+        functions: vec![
+            FunctionDef::new("my_abs")
+                .with_signature(SignatureDef::new([ColumnType::Int64], ColumnType::Int64))
+                .with_signature(SignatureDef::new([ColumnType::String], ColumnType::Bool)),
+        ],
+        ..Catalog::default()
+    };
+
+    let columns = module
+        .analyze_output_columns_in("SELECT my_abs(1) AS a, my_abs('x') AS b", &catalog)
+        .unwrap();
+    assert_eq!(columns.len(), 2);
+    assert_eq!(columns[0].type_name(), "INT64");
+    assert_eq!(columns[1].type_name(), "BOOL");
+
+    assert!(
+        module
+            .analyze_statement_in("SELECT my_abs(TRUE)", &catalog)
+            .is_err(),
+        "an argument type matching no overload must not resolve",
+    );
+}
+
+#[test]
+fn function_without_signatures_is_rejected() {
+    let mut module = Module::new().unwrap();
+    let catalog = Catalog {
+        functions: vec![FunctionDef::new("empty")],
+        ..Catalog::default()
+    };
+    assert!(module.analyze_statement_in("SELECT 1", &catalog).is_err());
+}
+
+#[test]
+fn function_builder_defaults_and_shortcuts() {
+    let f = FunctionDef::new("f");
+    assert!(f.signatures.is_empty());
+    assert_eq!(f.kind, FunctionKind::Scalar);
+
+    let agg = FunctionDef::aggregate("g", [ColumnType::Int64], ColumnType::Int64);
+    assert_eq!(agg.kind, FunctionKind::Aggregate);
+    assert_eq!(agg.signatures.len(), 1);
 }

@@ -355,22 +355,116 @@ pub struct TableDef {
     pub columns: Vec<ColumnDef>,
 }
 
+/// One call signature of a [`FunctionDef`]: the argument types a call is checked
+/// against and the type it then returns.
+///
+/// Marked `#[non_exhaustive]` so later slices (template arguments, signature
+/// options) can add fields without breaking callers; build it with
+/// [`SignatureDef::new`].
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct SignatureDef {
+    /// The argument types, in order; each call argument is checked against these.
+    pub arguments: Vec<ColumnType>,
+    /// The type a call matching this signature returns.
+    pub return_type: ColumnType,
+}
+
+impl SignatureDef {
+    /// A signature taking `arguments` (all required) and returning `return_type`.
+    #[must_use]
+    pub fn new(arguments: impl Into<Vec<ColumnType>>, return_type: ColumnType) -> Self {
+        Self {
+            arguments: arguments.into(),
+            return_type,
+        }
+    }
+}
+
 /// A user-defined function (scalar or aggregate) registered into the catalog
 /// before analysis.
 ///
 /// Registering it lets a call such as `my_add(1, 2)` resolve, type-checked
-/// against the declared argument types and yielding the declared return type.
+/// against the declared argument types and yielding the declared return type. A
+/// function may carry several [`SignatureDef`]s (overloads); the analyzer picks
+/// the one matching the call's argument types, so the return type can differ per
+/// call.
+///
+/// Marked `#[non_exhaustive]` so new options can be added without breaking
+/// callers; build it with [`FunctionDef::new`] and the `with_*` methods, or with
+/// the [`scalar`](Self::scalar) / [`aggregate`](Self::aggregate) shortcuts for a
+/// single signature.
+///
+/// ```
+/// use googlesql::{ColumnType, FunctionDef, SignatureDef};
+///
+/// let my_abs = FunctionDef::new("my_abs")
+///     .with_signature(SignatureDef::new([ColumnType::Int64], ColumnType::Int64))
+///     .with_signature(SignatureDef::new([ColumnType::Float64], ColumnType::Float64));
+/// let my_add = FunctionDef::scalar(
+///     "my_add",
+///     [ColumnType::Int64, ColumnType::Int64],
+///     ColumnType::Int64,
+/// );
+/// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct FunctionDef {
     /// The function name as called in SQL.
     pub name: String,
-    /// The argument types, in order; each call argument is checked against these.
-    pub arguments: Vec<ColumnType>,
-    /// The type the function returns.
-    pub return_type: ColumnType,
+    /// The overloads. A function must have at least one signature to be
+    /// registered; analysis fails with [`Error::Protocol`] otherwise.
+    pub signatures: Vec<SignatureDef>,
     /// Whether the function is scalar or aggregate; controls how calls to it may
     /// be written (an aggregate must be called with aggregate semantics).
     pub kind: FunctionKind,
+}
+
+impl FunctionDef {
+    /// A scalar function named `name` with no signatures yet; add them with
+    /// [`with_signature`](Self::with_signature).
+    #[must_use]
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            signatures: Vec::new(),
+            kind: FunctionKind::Scalar,
+        }
+    }
+
+    /// A scalar function with the single signature `arguments -> return_type`.
+    #[must_use]
+    pub fn scalar(
+        name: impl Into<String>,
+        arguments: impl Into<Vec<ColumnType>>,
+        return_type: ColumnType,
+    ) -> Self {
+        Self::new(name).with_signature(SignatureDef::new(arguments, return_type))
+    }
+
+    /// An aggregate function with the single signature `arguments -> return_type`.
+    #[must_use]
+    pub fn aggregate(
+        name: impl Into<String>,
+        arguments: impl Into<Vec<ColumnType>>,
+        return_type: ColumnType,
+    ) -> Self {
+        Self::scalar(name, arguments, return_type).with_kind(FunctionKind::Aggregate)
+    }
+
+    /// Sets whether the function is scalar or aggregate.
+    #[must_use]
+    pub const fn with_kind(mut self, kind: FunctionKind) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    /// Adds an overload.
+    #[must_use]
+    pub fn with_signature(mut self, signature: SignatureDef) -> Self {
+        self.signatures.push(signature);
+        self
+    }
 }
 
 /// How a registered [`FunctionDef`] is invoked in SQL.
@@ -2288,18 +2382,26 @@ impl Module {
         function: &FunctionDef,
         handles: &mut Vec<Handle>,
     ) -> Result<(), Error> {
-        let result_type = self.build_column_type(type_factory, &function.return_type)?;
-        let result_arg = self.new_function_argument_type(result_type)?;
+        if function.signatures.is_empty() {
+            return Err(Error::Protocol(format!(
+                "function `{}` has no signatures",
+                function.name
+            )));
+        }
+        let mut signature_ptrs = Vec::with_capacity(function.signatures.len());
+        for signature in &function.signatures {
+            let result_type = self.build_column_type(type_factory, &signature.return_type)?;
+            let result_arg = self.new_function_argument_type(result_type)?;
+            let argument_ptrs =
+                self.build_argument_types(type_factory, &signature.arguments, handles)?;
+            let handle = self.new_function_signature(result_arg.ptr(), &argument_ptrs)?;
+            signature_ptrs.push(handle.ptr());
+            handles.push(result_arg);
+            handles.push(handle);
+        }
 
-        let argument_ptrs =
-            self.build_argument_types(type_factory, &function.arguments, handles)?;
-
-        let signature = self.new_function_signature(result_arg.ptr(), &argument_ptrs)?;
-        let handle = self.new_function(&function.name, function.kind.mode(), signature.ptr())?;
+        let handle = self.new_function(&function.name, function.kind.mode(), &signature_ptrs)?;
         self.register_function(catalog, handle.ptr())?;
-
-        handles.push(result_arg);
-        handles.push(signature);
         handles.push(handle);
         Ok(())
     }
@@ -2360,14 +2462,16 @@ impl Module {
         )
     }
 
-    /// Builds a `Function` named `name` with the given `mode`, carrying a single
-    /// `signature`.
-    fn new_function(&mut self, name: &str, mode: i32, signature: u64) -> Result<Handle, Error> {
+    /// Builds a `Function` named `name` with the given `mode`, carrying every
+    /// `signatures` entry (field 4 is repeated).
+    fn new_function(&mut self, name: &str, mode: i32, signatures: &[u64]) -> Result<Handle, Error> {
         let mut req = Vec::new();
         pb::append_string(&mut req, 1, name);
         pb::append_string(&mut req, 2, USER_FUNCTION_GROUP);
         pb::append_int32(&mut req, 3, mode);
-        pb::append_handle(&mut req, 4, signature);
+        for &signature in signatures {
+            pb::append_handle(&mut req, 4, signature);
+        }
         self.acquire_handle(
             SVC_FUNCTION,
             MID_NEW_FUNCTION,

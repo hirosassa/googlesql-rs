@@ -91,7 +91,7 @@ pub use analyzer::{
     ErrorMessageMode, FunctionDef, FunctionKind, GraphEdgeTableDef, GraphLabelDef,
     GraphNodeReferenceDef, GraphNodeTableDef, GraphPropertyDef, LanguageFeature, LanguageVersion,
     NameResolutionMode, NamedCatalog, NamedType, ProcedureDef, ProductMode, PropertyGraphDef,
-    QueryParameter, StatementKind, StructField, TableDef, TvfArgument, TvfDef,
+    QueryParameter, SignatureDef, StatementKind, StructField, TableDef, TvfArgument, TvfDef,
 };
 pub use ast::{AstNode, BinaryOp, BinaryOperator, Literal, SubqueryModifier, UnaryOp};
 pub use error::{Error, ErrorLocation, SqlError, SqlErrorKind};

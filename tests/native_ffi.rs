@@ -17,8 +17,8 @@
 )]
 
 use googlesql::{
-    ColumnDef, ColumnType, ErrorMessageMode, LanguageFeature, LanguageVersion, Module,
-    NameResolutionMode, TableDef,
+    Catalog, ColumnDef, ColumnType, ErrorMessageMode, FunctionDef, LanguageFeature,
+    LanguageVersion, Module, NameResolutionMode, SignatureDef, TableDef,
 };
 
 mod common;
@@ -249,5 +249,42 @@ fn native_ffi_language_version_matches_wasmtime() {
                 );
             }
         }
+    }
+}
+
+/// An overloaded function resolves to the signature matching the call's argument
+/// types, so the return type follows the arguments, identically on both engines.
+#[test]
+fn overloaded_function_resolution_matches_wasmtime() {
+    let catalog = Catalog {
+        functions: vec![
+            FunctionDef::new("my_abs")
+                .with_signature(SignatureDef::new([ColumnType::Int64], ColumnType::Int64))
+                .with_signature(SignatureDef::new(
+                    [ColumnType::Float64],
+                    ColumnType::Float64,
+                ))
+                .with_signature(SignatureDef::new(
+                    [ColumnType::Int64, ColumnType::Int64],
+                    ColumnType::String,
+                )),
+        ],
+        ..Catalog::default()
+    };
+
+    for sql in [
+        "SELECT my_abs(1) AS r",
+        "SELECT my_abs(1.5) AS r",
+        "SELECT my_abs(1, 2) AS r",
+        "SELECT my_abs('x') AS r",
+        "SELECT my_abs() AS r",
+    ] {
+        let mut engine = Module::new_native_ffi().expect("construct the engine under test");
+        let mut wasmtime = Module::new().expect("construct the wasmtime module");
+        assert_eq!(
+            format!("{:?}", engine.analyze_output_columns_in(sql, &catalog)),
+            format!("{:?}", wasmtime.analyze_output_columns_in(sql, &catalog)),
+            "overload resolution differs for {sql}",
+        );
     }
 }

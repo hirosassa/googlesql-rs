@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SignatureDef` and multi-overload `FunctionDef`s: a catalog function may carry
+  several signatures (`FunctionDef::with_signature`), and the analyzer picks the
+  one matching the call's argument types, so the return type follows the
+  arguments. A function with no signatures fails analysis with `Error::Protocol`.
 - `Module::set_language_version()` and the `#[non_exhaustive]` `LanguageVersion`
   enum (`Current`, `V1_0` ... `V1_4`): restricts the language to the features of a
   released version (exactly that set on, everything else off). The version is
@@ -37,6 +41,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SqlError::location()` now also recognises the `[at line:column]` suffix when
   it ends the first line of a multi-line message (`MultiLineWithCaret` mode).
+
+### Changed
+
+- **BREAKING:** `FunctionDef` is now `#[non_exhaustive]` and holds
+  `signatures: Vec<SignatureDef>` instead of `arguments` / `return_type`, so it can
+  no longer be built with a struct literal. This is the one breaking change meant
+  to let later additions (template arguments, analytic mode, function options)
+  land without breaking callers again. Migrate
+  `FunctionDef { name, arguments, return_type, kind: FunctionKind::Scalar }` to
+  `FunctionDef::scalar(name, arguments, return_type)` (or
+  `FunctionDef::aggregate(...)` for `FunctionKind::Aggregate`); build overloads
+  with `FunctionDef::new(name).with_signature(SignatureDef::new(arguments, return_type))`.
 
 ## [0.4.2] - 2026-11-27
 
