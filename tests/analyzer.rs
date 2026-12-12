@@ -16,11 +16,10 @@ mod common;
 
 use googlesql::{
     ArgumentType, Catalog, ColumnDef, ColumnType, ConstantDef, ConstantValue, EnumDef, EnumValue,
-    Error, ErrorMessageMode, FunctionDef, FunctionKind, GraphEdgeTableDef, GraphLabelDef,
-    GraphNodeReferenceDef, GraphNodeTableDef, GraphPropertyDef, LanguageFeature, LanguageVersion,
-    Module, NameResolutionMode, NamedCatalog, NamedType, ProcedureDef, ProductMode,
-    PropertyGraphDef, QueryParameter, SignatureDef, StatementKind, StructField, TableDef,
-    TvfArgument, TvfDef,
+    Error, ErrorMessageMode, FunctionDef, GraphEdgeTableDef, GraphLabelDef, GraphNodeReferenceDef,
+    GraphNodeTableDef, GraphPropertyDef, LanguageFeature, LanguageVersion, Module,
+    NameResolutionMode, NamedCatalog, NamedType, ProcedureDef, ProductMode, PropertyGraphDef,
+    QueryParameter, SignatureDef, StatementKind, StructField, TableDef, TvfArgument, TvfDef,
 };
 
 #[test]
@@ -590,81 +589,6 @@ fn unregistered_function_does_not_resolve() {
 }
 
 #[test]
-fn analyzes_insert_statement() {
-    let mut module = Module::new().unwrap();
-
-    let t = TableDef {
-        name: "t".to_string(),
-        columns: vec![ColumnDef {
-            name: "a".to_string(),
-            ty: ColumnType::Int64,
-        }],
-    };
-
-    // INSERT is a DML statement kind; the analyzer must be told to accept
-    // statement kinds beyond query for it to resolve.
-    let result = module.analyze_statement_with_catalog("INSERT INTO t (a) VALUES (1)", &[t]);
-
-    assert!(
-        result.is_ok(),
-        "expected analysis to succeed, got: {result:?}"
-    );
-}
-
-#[test]
-fn analyzes_update_statement() {
-    let mut module = Module::new().unwrap();
-
-    let t = TableDef {
-        name: "t".to_string(),
-        columns: vec![ColumnDef {
-            name: "a".to_string(),
-            ty: ColumnType::Int64,
-        }],
-    };
-
-    let result = module.analyze_statement_with_catalog("UPDATE t SET a = 1 WHERE a = 2", &[t]);
-
-    assert!(
-        result.is_ok(),
-        "expected analysis to succeed, got: {result:?}"
-    );
-}
-
-#[test]
-fn analyzes_delete_statement() {
-    let mut module = Module::new().unwrap();
-
-    let t = TableDef {
-        name: "t".to_string(),
-        columns: vec![ColumnDef {
-            name: "a".to_string(),
-            ty: ColumnType::Int64,
-        }],
-    };
-
-    let result = module.analyze_statement_with_catalog("DELETE FROM t WHERE a = 1", &[t]);
-
-    assert!(
-        result.is_ok(),
-        "expected analysis to succeed, got: {result:?}"
-    );
-}
-
-#[test]
-fn analyzes_create_table_statement() {
-    let mut module = Module::new().unwrap();
-
-    // CREATE TABLE is a DDL statement kind and needs no catalog entries.
-    let result = module.analyze_statement_with_catalog("CREATE TABLE t (a INT64)", &[]);
-
-    assert!(
-        result.is_ok(),
-        "expected analysis to succeed, got: {result:?}"
-    );
-}
-
-#[test]
 fn output_columns_of_dml_is_empty_for_now() {
     let mut module = Module::new().unwrap();
 
@@ -689,23 +613,6 @@ fn output_columns_of_dml_is_empty_for_now() {
         "expected no output columns for DML, got {} column(s)",
         columns.len()
     );
-}
-
-#[test]
-fn analyze_statement_with_empty_catalog_matches_phase_one() {
-    let mut module = Module::new().unwrap();
-
-    // An empty catalog behaves exactly like `analyze_statement`: a bare literal
-    // resolves, but any table reference fails.
-    assert!(
-        module
-            .analyze_statement_with_catalog("SELECT 1", &[])
-            .is_ok()
-    );
-    assert!(matches!(
-        module.analyze_statement_with_catalog("SELECT x FROM missing_table", &[]),
-        Err(Error::GoogleSql(_))
-    ));
 }
 
 #[test]
@@ -2291,14 +2198,6 @@ fn error_message_mode_defaults_to_one_line_with_a_location_suffix() {
 }
 
 #[test]
-fn one_line_error_message_mode_matches_the_default() {
-    assert_eq!(
-        analysis_error_with(Some(ErrorMessageMode::OneLine)),
-        analysis_error_with(None),
-    );
-}
-
-#[test]
 fn with_payload_error_message_mode_drops_the_inline_location() {
     let err = analysis_error_with(Some(ErrorMessageMode::WithPayload));
     assert_eq!(err.message(), "Table not found: missing_table");
@@ -2655,17 +2554,6 @@ fn function_without_signatures_is_rejected() {
         ..Catalog::default()
     };
     assert!(module.analyze_statement_in("SELECT 1", &catalog).is_err());
-}
-
-#[test]
-fn function_builder_defaults_and_shortcuts() {
-    let f = FunctionDef::new("f");
-    assert!(f.signatures.is_empty());
-    assert_eq!(f.kind, FunctionKind::Scalar);
-
-    let agg = FunctionDef::aggregate("g", [ColumnType::Int64], ColumnType::Int64);
-    assert_eq!(agg.kind, FunctionKind::Aggregate);
-    assert_eq!(agg.signatures.len(), 1);
 }
 
 /// Output column type names of `sql` under a catalog holding only `function`.

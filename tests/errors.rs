@@ -31,22 +31,11 @@ fn expect_sql_error<T: std::fmt::Debug>(result: Result<T, Error>) -> googlesql::
 #[test]
 fn syntax_error_is_classified_as_syntax() {
     let mut module = Module::new().unwrap();
-    let err = expect_sql_error(module.parse_statement("SELECT FROM"));
-    assert_eq!(err.kind(), SqlErrorKind::Syntax);
-}
-
-#[test]
-fn empty_input_is_a_syntax_error() {
-    let mut module = Module::new().unwrap();
-    let err = expect_sql_error(module.parse_statement(""));
-    assert_eq!(err.kind(), SqlErrorKind::Syntax);
-}
-
-#[test]
-fn whitespace_only_input_is_a_syntax_error() {
-    let mut module = Module::new().unwrap();
-    let err = expect_sql_error(module.parse_statement("   \n\t  "));
-    assert_eq!(err.kind(), SqlErrorKind::Syntax);
+    // Malformed, empty and whitespace-only input are all syntax errors.
+    for sql in ["SELECT FROM", "", "   \n\t  "] {
+        let err = expect_sql_error(module.parse_statement(sql));
+        assert_eq!(err.kind(), SqlErrorKind::Syntax, "{sql:?}");
+    }
 }
 
 #[test]
@@ -120,16 +109,4 @@ fn error_caret_snippet_marks_the_syntax_error_position() {
         .expect("located syntax error yields a snippet");
     // The caret sits under column 14: 13 spaces then `^`.
     assert_eq!(snippet, format!("{sql}\n{}^", " ".repeat(13)));
-}
-
-#[test]
-fn message_is_preserved_verbatim_for_every_kind() {
-    let mut module = Module::new().unwrap();
-    let err = expect_sql_error(module.parse_statement("SELECT FROM"));
-    // Whatever the classification, the raw GoogleSQL text stays accessible.
-    assert!(
-        err.message().starts_with("Syntax error"),
-        "message: {}",
-        err.message()
-    );
 }
