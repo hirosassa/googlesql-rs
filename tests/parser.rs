@@ -381,3 +381,31 @@ fn parse_script_statements_returns_prefix_and_error_on_failure() {
     assert!(!parsed.is_complete());
     assert!(parsed.error().is_some(), "a syntax error is reported");
 }
+
+#[test]
+fn into_statements_keeps_exactly_the_prefix_parsed_before_the_error() {
+    let mut module = Module::new().unwrap();
+    let parsed = module
+        .parse_statements("SELECT 1; SELECT 2; SELECT FROM; SELECT 4")
+        .unwrap();
+    assert!(!parsed.is_complete());
+    let borrowed: Vec<String> = parsed
+        .statements()
+        .iter()
+        .map(|s| s.canonical_sql().to_owned())
+        .collect();
+
+    // Consuming the result must not drop, reorder or extend the prefix.
+    let owned: Vec<String> = parsed
+        .into_statements()
+        .iter()
+        .map(|s| s.canonical_sql().to_owned())
+        .collect();
+
+    assert_eq!(owned, borrowed);
+    assert_eq!(owned.len(), 2);
+    assert!(
+        owned[0].contains('1') && owned[1].contains('2'),
+        "{owned:?}"
+    );
+}
