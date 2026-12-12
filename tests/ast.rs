@@ -10,14 +10,6 @@
 
 use googlesql::{AstNode, Module};
 
-/// Recursively searches the node tree for a node whose source text matches `want`.
-fn contains_text(node: &AstNode, sql: &str, want: &str) -> bool {
-    if node.text(sql) == Some(want) {
-        return true;
-    }
-    node.children().iter().any(|c| contains_text(c, sql, want))
-}
-
 /// Recursively searches the node tree for a node whose kind contains `want`.
 fn contains_kind(node: &AstNode, want: &str) -> bool {
     if node.kind().contains(want) {
@@ -48,29 +40,6 @@ fn builds_typed_ast_tree() {
     assert!(
         contains_kind(root, "Query") || contains_kind(root, "Select"),
         "AST must contain a Query/Select-family node"
-    );
-}
-
-#[test]
-fn node_source_text_via_byte_range() {
-    let mut module = Module::new().unwrap();
-    let sql = "SELECT a, 42 FROM t";
-    let parsed = module.parse_statement(sql).unwrap();
-    let root = parsed.root();
-
-    // Upper-level container nodes may have no position information (byte_range is None).
-    // Leaf nodes carry a byte range and can have their text extracted from the original SQL.
-    assert!(
-        contains_text(root, sql, "a"),
-        "must find a node for identifier a"
-    );
-    assert!(
-        contains_text(root, sql, "42"),
-        "must find a node for literal 42"
-    );
-    assert!(
-        contains_text(root, sql, "t"),
-        "must find a node for table name t"
     );
 }
 
@@ -255,8 +224,11 @@ fn byte_range_slices_back_to_the_node_source_text() {
 }
 
 fn collect_texts(node: &googlesql::AstNode, sql: &str, out: &mut Vec<String>) {
-    if let Some(range) = node.byte_range() {
-        out.push(sql[range].to_owned());
+    // `text` is `byte_range` applied to the original SQL; a node without a
+    // range has no text either.
+    assert_eq!(node.text(sql).is_some(), node.byte_range().is_some());
+    if let Some(text) = node.text(sql) {
+        out.push(text.to_owned());
     }
     for child in node.children() {
         collect_texts(child, sql, out);
