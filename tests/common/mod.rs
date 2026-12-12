@@ -8,9 +8,9 @@
 
 use googlesql::{
     Catalog, ColumnDef, ColumnType, ConstantDef, ConstantValue, EnumDef, EnumValue, Error,
-    FunctionDef, GraphEdgeTableDef, GraphLabelDef, GraphNodeReferenceDef, GraphNodeTableDef,
-    GraphPropertyDef, Module, NamedCatalog, NamedType, ProcedureDef, PropertyGraphDef, TableDef,
-    TvfDef,
+    FunctionDef, FunctionKind, FunctionOptions, GraphEdgeTableDef, GraphLabelDef,
+    GraphNodeReferenceDef, GraphNodeTableDef, GraphPropertyDef, Module, NamedCatalog, NamedType,
+    ProcedureDef, PropertyGraphDef, TableDef, TvfDef,
 };
 
 /// Stack of the analysis thread, in KiB: 512 MiB unless `GOOGLESQL_TEST_STACK_KB`
@@ -557,4 +557,299 @@ pub fn assert_colliding_catalog_names_are_errors(new: fn() -> Result<Module, Err
             },
         )
         .expect("non-ASCII case variants are distinct names");
+}
+
+fn options_catalog(function: FunctionDef) -> Catalog {
+    Catalog {
+        tables: vec![TableDef {
+            name: "t".to_owned(),
+            columns: vec![
+                ColumnDef {
+                    name: "n".to_owned(),
+                    ty: ColumnType::Int64,
+                },
+                ColumnDef {
+                    name: "s".to_owned(),
+                    ty: ColumnType::String,
+                },
+            ],
+        }],
+        functions: vec![function],
+        ..Catalog::default()
+    }
+}
+
+fn int_function(kind: FunctionKind, options: FunctionOptions) -> FunctionDef {
+    FunctionDef::scalar("f", [ColumnType::Int64], ColumnType::Int64)
+        .with_kind(kind)
+        .with_options(options)
+}
+
+/// The analyzer's verdict on one call: accepted, or rejected with an error
+/// message containing the given text.
+enum Verdict {
+    Accepts,
+    Rejects(&'static str),
+}
+
+/// Asserts that `FunctionKind::Analytic` and each exposed `FunctionOptions` flag
+/// change what the analyzer accepts, with the same verdicts on every backend, and
+/// that an option the guest cannot take (an `OVER` clause on a scalar function,
+/// which aborts it) is an ordinary `Error::Protocol` that leaves the `Module`
+/// usable.
+pub fn assert_function_options_change_analysis(new: fn() -> Result<Module, Error>) {
+    let mut module = new().expect("construct the module");
+    assert_option_cases(&mut module);
+    assert_error_text_options(&mut module);
+    assert_scalar_over_is_rejected(&mut module);
+}
+
+/// One `(label, function, sql, verdict)` row per flag state under test.
+type OptionCase = (&'static str, FunctionDef, &'static str, Verdict);
+
+#[expect(clippy::too_many_lines, reason = "a flat table of cases")]
+fn option_cases() -> Vec<OptionCase> {
+    use FunctionKind::{Aggregate, Analytic, Scalar};
+    use Verdict::{Accepts, Rejects};
+
+    const OVER: &str = "SELECT f(n) OVER () FROM t";
+    const FRAME: &str = "SELECT f(n) OVER (ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM t";
+    let plain = "SELECT f(n) FROM t";
+    let default = FunctionOptions::new;
+
+    vec![
+        (
+            "analytic with OVER",
+            int_function(Analytic, default()),
+            OVER,
+            Accepts,
+        ),
+        (
+            "analytic with PARTITION BY",
+            int_function(Analytic, default()),
+            "SELECT f(n) OVER (PARTITION BY s) FROM t",
+            Accepts,
+        ),
+        (
+            "analytic without OVER",
+            int_function(Analytic, default()),
+            plain,
+            Rejects("cannot be called without an OVER clause"),
+        ),
+        (
+            "analytic stays OVER-capable when the flag is cleared",
+            int_function(Analytic, default().with_supports_over_clause(false)),
+            OVER,
+            Accepts,
+        ),
+        (
+            "scalar with OVER",
+            int_function(Scalar, default()),
+            OVER,
+            Rejects("does not support an OVER clause"),
+        ),
+        (
+            "aggregate with OVER by default",
+            int_function(Aggregate, default()),
+            OVER,
+            Rejects("does not support an OVER clause"),
+        ),
+        (
+            "aggregate with OVER enabled",
+            int_function(Aggregate, default().with_supports_over_clause(true)),
+            OVER,
+            Accepts,
+        ),
+        (
+            "window frame by default",
+            int_function(Analytic, default()),
+            FRAME,
+            Rejects("Window framing clause is not allowed"),
+        ),
+        (
+            "window frame enabled",
+            int_function(Analytic, default().with_supports_window_framing(true)),
+            FRAME,
+            Accepts,
+        ),
+        (
+            "DISTINCT by default",
+            int_function(Aggregate, default()),
+            "SELECT f(DISTINCT n) FROM t",
+            Accepts,
+        ),
+        (
+            "DISTINCT disabled",
+            int_function(Aggregate, default().with_supports_distinct_modifier(false)),
+            "SELECT f(DISTINCT n) FROM t",
+            Rejects("does not support DISTINCT"),
+        ),
+        (
+            "IGNORE NULLS by default",
+            int_function(Aggregate, default()),
+            "SELECT f(n IGNORE NULLS) FROM t",
+            Rejects("IGNORE NULLS and RESPECT NULLS are not allowed"),
+        ),
+        (
+            "IGNORE NULLS enabled",
+            int_function(
+                Aggregate,
+                default().with_supports_null_handling_modifier(true),
+            ),
+            "SELECT f(n IGNORE NULLS) FROM t",
+            Accepts,
+        ),
+        (
+            "LIMIT by default",
+            int_function(Aggregate, default()),
+            "SELECT f(n LIMIT 1) FROM t",
+            Rejects("does not support LIMIT"),
+        ),
+        (
+            "LIMIT enabled",
+            int_function(Aggregate, default().with_supports_limit(true)),
+            "SELECT f(n LIMIT 1) FROM t",
+            Accepts,
+        ),
+        (
+            "ORDER BY by default",
+            int_function(Aggregate, default()),
+            "SELECT f(n ORDER BY n) FROM t",
+            Rejects("does not support ORDER BY"),
+        ),
+        (
+            "ORDER BY enabled",
+            int_function(Aggregate, default().with_supports_order_by(true)),
+            "SELECT f(n ORDER BY n) FROM t",
+            Accepts,
+        ),
+        (
+            "HAVING MAX by default",
+            int_function(Aggregate, default()),
+            "SELECT f(n HAVING MAX n) FROM t",
+            Accepts,
+        ),
+        (
+            "HAVING MAX disabled",
+            int_function(Aggregate, default().with_supports_having_modifier(false)),
+            "SELECT f(n HAVING MAX n) FROM t",
+            Rejects("does not support HAVING"),
+        ),
+        (
+            "WHERE modifier by default",
+            int_function(Aggregate, default()),
+            "SELECT f(n WHERE n > 1) FROM t",
+            Accepts,
+        ),
+        (
+            "WHERE modifier disabled",
+            int_function(Aggregate, default().with_supports_where_modifier(false)),
+            "SELECT f(n WHERE n > 1) FROM t",
+            Rejects("does not support WHERE modifier"),
+        ),
+        (
+            "GROUP BY modifier by default",
+            int_function(Aggregate, default()),
+            "SELECT f(MAX(n) GROUP BY s) FROM t",
+            Accepts,
+        ),
+        (
+            "GROUP BY modifier disabled",
+            int_function(Aggregate, default().with_supports_group_by_modifier(false)),
+            "SELECT f(MAX(n) GROUP BY s) FROM t",
+            Rejects("does not support GROUP BY modifiers"),
+        ),
+        (
+            "SAFE call by default",
+            int_function(Scalar, default()),
+            "SELECT SAFE.f(n) FROM t",
+            Accepts,
+        ),
+        (
+            "SAFE call disabled",
+            int_function(Scalar, default().with_supports_safe_error_mode(false)),
+            "SELECT SAFE.f(n) FROM t",
+            Rejects("does not support SAFE error mode"),
+        ),
+    ]
+}
+
+fn assert_option_cases(module: &mut Module) {
+    use Verdict::{Accepts, Rejects};
+
+    for (label, function, sql, verdict) in option_cases() {
+        let result = module.analyze_output_columns_in(sql, &options_catalog(function));
+        match verdict {
+            Accepts => {
+                let columns = result
+                    .map_err(|error| format!("{label}: {error}"))
+                    .expect("the call must analyze");
+                assert_eq!(columns.len(), 1, "{label}: one output column");
+            }
+            Rejects(text) => {
+                let error = result.expect_err(label);
+                assert!(
+                    matches!(error, Error::GoogleSql(_)) && error.to_string().contains(text),
+                    "{label}: expected a GoogleSQL error containing `{text}`, got {error}"
+                );
+            }
+        }
+    }
+}
+
+/// The options that only reshape an error message.
+fn assert_error_text_options(module: &mut Module) {
+    use FunctionKind::Scalar;
+
+    let default = FunctionOptions::new;
+    // A "no matching signature" error lists the signatures unless hidden.
+    let wrong_type = "SELECT f(s) FROM t";
+    let listed = module
+        .analyze_output_columns_in(
+            wrong_type,
+            &options_catalog(int_function(Scalar, default())),
+        )
+        .expect_err("a STRING argument does not match f(INT64)")
+        .to_string();
+    assert!(listed.contains("Signature: F(INT64)"), "got {listed}");
+    let hidden = module
+        .analyze_output_columns_in(
+            wrong_type,
+            &options_catalog(int_function(
+                Scalar,
+                default().with_hide_supported_signatures(true),
+            )),
+        )
+        .expect_err("a STRING argument does not match f(INT64)")
+        .to_string();
+    assert!(hidden.contains("No matching signature"), "got {hidden}");
+    assert!(!hidden.contains("Signature: F(INT64)"), "got {hidden}");
+
+    // The sql name replaces the registered name in error messages.
+    let renamed = module
+        .analyze_output_columns_in(
+            wrong_type,
+            &options_catalog(int_function(Scalar, default().with_sql_name("my_f"))),
+        )
+        .expect_err("a STRING argument does not match f(INT64)")
+        .to_string();
+    assert!(renamed.contains("MY_F"), "got {renamed}");
+    assert!(!renamed.contains("UDF:F"), "got {renamed}");
+}
+
+/// OVER on a scalar function would abort the guest; it is rejected up front.
+fn assert_scalar_over_is_rejected(module: &mut Module) {
+    use FunctionKind::Scalar;
+
+    let default = FunctionOptions::new;
+    let scalar_over = int_function(Scalar, default().with_supports_over_clause(true));
+    let result = module.analyze_statement_in("SELECT 1", &options_catalog(scalar_over));
+    assert!(
+        matches!(&result, Err(Error::Protocol(message)) if message.contains("`f`")),
+        "a scalar function with OVER must be an Error::Protocol naming it, got {result:?}"
+    );
+    assert!(
+        module.analyze_statement("SELECT 1").is_ok(),
+        "the module must survive a scalar function registered with OVER"
+    );
 }

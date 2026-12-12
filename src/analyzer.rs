@@ -147,7 +147,7 @@ const MID_NEW_FUNCTION_SIGNATURE: i32 = 2;
 const MID_FREE_FUNCTION_SIGNATURE: i32 = 46;
 
 const SVC_FUNCTION: i32 = 637;
-const MID_NEW_FUNCTION: i32 = 3;
+const MID_NEW_FUNCTION: i32 = 2;
 const MID_FREE_FUNCTION: i32 = 55;
 
 const SVC_PROCEDURE: i32 = 704;
@@ -209,6 +209,21 @@ const MID_FREE_VALUE: i32 = 153;
 const FUNCTION_MODE_SCALAR: i32 = 2;
 /// `FunctionEnums::Mode::AGGREGATE` — an aggregate function (e.g. `SUM`).
 const FUNCTION_MODE_AGGREGATE: i32 = 3;
+const FUNCTION_MODE_ANALYTIC: i32 = 4;
+
+// `FunctionOptions` field numbers inside the `NewFunction3` options submessage.
+const FUNCTION_OPTIONS_HIDE_SUPPORTED_SIGNATURES: u32 = 10;
+const FUNCTION_OPTIONS_SQL_NAME: u32 = 19;
+const FUNCTION_OPTIONS_SUPPORTS_DISTINCT_MODIFIER: u32 = 22;
+const FUNCTION_OPTIONS_SUPPORTS_GROUP_BY_MODIFIER: u32 = 23;
+const FUNCTION_OPTIONS_SUPPORTS_HAVING_MODIFIER: u32 = 25;
+const FUNCTION_OPTIONS_SUPPORTS_LIMIT: u32 = 26;
+const FUNCTION_OPTIONS_SUPPORTS_NULL_HANDLING_MODIFIER: u32 = 27;
+const FUNCTION_OPTIONS_SUPPORTS_ORDER_BY: u32 = 28;
+const FUNCTION_OPTIONS_SUPPORTS_OVER_CLAUSE: u32 = 29;
+const FUNCTION_OPTIONS_SUPPORTS_SAFE_ERROR_MODE: u32 = 30;
+const FUNCTION_OPTIONS_SUPPORTS_WHERE_MODIFIER: u32 = 31;
+const FUNCTION_OPTIONS_SUPPORTS_WINDOW_FRAMING: u32 = 32;
 
 /// `ResolvedNodeKind` wire values passed to `AddSupportedStatementKind` to
 /// restrict which statement kinds the analyzer resolves (see [`StatementKind`]).
@@ -515,9 +530,12 @@ pub struct FunctionDef {
     /// The overloads. A function must have at least one signature to be
     /// registered; analysis fails with [`Error::Protocol`] otherwise.
     pub signatures: Vec<SignatureDef>,
-    /// Whether the function is scalar or aggregate; controls how calls to it may
-    /// be written (an aggregate must be called with aggregate semantics).
+    /// Whether the function is scalar, aggregate or analytic; controls how calls
+    /// to it may be written (an aggregate must be called with aggregate
+    /// semantics, an analytic function with an `OVER` clause).
     pub kind: FunctionKind,
+    /// The optional behavior flags; see [`FunctionOptions`].
+    pub options: FunctionOptions,
 }
 
 impl FunctionDef {
@@ -529,6 +547,7 @@ impl FunctionDef {
             name: name.into(),
             signatures: Vec::new(),
             kind: FunctionKind::Scalar,
+            options: FunctionOptions::new(),
         }
     }
 
@@ -552,10 +571,17 @@ impl FunctionDef {
         Self::scalar(name, arguments, return_type).with_kind(FunctionKind::Aggregate)
     }
 
-    /// Sets whether the function is scalar or aggregate.
+    /// Sets whether the function is scalar, aggregate or analytic.
     #[must_use]
     pub const fn with_kind(mut self, kind: FunctionKind) -> Self {
         self.kind = kind;
+        self
+    }
+
+    /// Sets the function's [`FunctionOptions`].
+    #[must_use]
+    pub fn with_options(mut self, options: FunctionOptions) -> Self {
+        self.options = options;
         self
     }
 
@@ -569,8 +595,7 @@ impl FunctionDef {
 
 /// How a registered [`FunctionDef`] is invoked in SQL.
 ///
-/// Marked `#[non_exhaustive]` because `GoogleSQL` supports more modes (e.g.
-/// analytic/window functions) than are modeled here yet.
+/// Marked `#[non_exhaustive]` because `GoogleSQL` may gain more modes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum FunctionKind {
@@ -579,6 +604,9 @@ pub enum FunctionKind {
     Scalar,
     /// An aggregate function, called over a group of rows (e.g. `SUM(x)`).
     Aggregate,
+    /// An analytic (window) function, called as `f(x) OVER (...)` (e.g.
+    /// `RANK() OVER (...)`). It cannot be called without an `OVER` clause.
+    Analytic,
 }
 
 impl FunctionKind {
@@ -587,7 +615,244 @@ impl FunctionKind {
         match self {
             Self::Scalar => FUNCTION_MODE_SCALAR,
             Self::Aggregate => FUNCTION_MODE_AGGREGATE,
+            Self::Analytic => FUNCTION_MODE_ANALYTIC,
         }
+    }
+}
+
+/// Optional behavior flags of a [`FunctionDef`] (`GoogleSQL`'s `FunctionOptions`).
+///
+/// Each flag controls whether the analyzer accepts a call-site construct for
+/// the function; the defaults match `GoogleSQL`'s own, so a default
+/// `FunctionOptions` behaves like a function registered without options. Build
+/// one with [`FunctionOptions::new`] and the `with_*` methods.
+///
+/// Only the options whose effect shows up in analysis are exposed. The rest of
+/// `GoogleSQL`'s `FunctionOptions` has no observable effect through this crate
+/// (`is_deprecated`, `allow_external_usage`, `arguments_are_coercible`,
+/// `may_suppress_side_effects`, `alias_name`, `required_language_features`, ...)
+/// or needs a host callback (volatility, window ordering support, evaluators).
+///
+/// # Examples
+///
+/// ```
+/// use googlesql::{ColumnType, FunctionDef, FunctionKind, FunctionOptions};
+///
+/// // `my_sum(DISTINCT x ORDER BY y)` and `my_sum(x) OVER (...)`.
+/// let my_sum = FunctionDef::aggregate("my_sum", [ColumnType::Int64], ColumnType::Int64)
+///     .with_options(
+///         FunctionOptions::new()
+///             .with_supports_over_clause(true)
+///             .with_supports_order_by(true),
+///     );
+/// // `my_rank() OVER (...)`; an analytic function always supports `OVER`.
+/// let my_rank = FunctionDef::scalar("my_rank", [] as [ColumnType; 0], ColumnType::Int64)
+///     .with_kind(FunctionKind::Analytic);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "mirrors GoogleSQL's FunctionOptions, one flag per call-site construct"
+)]
+pub struct FunctionOptions {
+    /// Whether the function may be called with an `OVER` clause. Required (and
+    /// implied) for [`FunctionKind::Analytic`]; invalid for
+    /// [`FunctionKind::Scalar`], which analysis rejects with
+    /// [`Error::Protocol`]. Default `false`.
+    pub supports_over_clause: bool,
+    /// Whether the `OVER` clause may carry a window frame
+    /// (`ROWS BETWEEN ... AND ...`). Default `false`.
+    pub supports_window_framing: bool,
+    /// Whether the call may use `DISTINCT` (`f(DISTINCT x)`). Default `true`.
+    pub supports_distinct_modifier: bool,
+    /// Whether the call may use `IGNORE NULLS` / `RESPECT NULLS`. Default `false`.
+    pub supports_null_handling_modifier: bool,
+    /// Whether the call may use `LIMIT` in its arguments (`f(x LIMIT 1)`).
+    /// Default `false`.
+    pub supports_limit: bool,
+    /// Whether the call may use `ORDER BY` in its arguments
+    /// (`f(x ORDER BY y)`). Default `false`.
+    pub supports_order_by: bool,
+    /// Whether the call may use `HAVING MAX|MIN` in its arguments
+    /// (`f(x HAVING MAX y)`). Default `true`.
+    pub supports_having_modifier: bool,
+    /// Whether the call may use a `WHERE` modifier (`f(x WHERE cond)`).
+    /// Default `true`.
+    pub supports_where_modifier: bool,
+    /// Whether the call may use a `GROUP BY` modifier. Default `true`.
+    pub supports_group_by_modifier: bool,
+    /// Whether the function may be called as `SAFE.f(...)`. Default `true`.
+    pub supports_safe_error_mode: bool,
+    /// Whether a "no matching signature" error omits the function's supported
+    /// signatures. Default `false`.
+    pub hide_supported_signatures: bool,
+    /// The function name `GoogleSQL` uses in its error messages instead of the
+    /// registered name, or `None` to use the registered name. Default `None`.
+    pub sql_name: Option<String>,
+}
+
+impl Default for FunctionOptions {
+    fn default() -> Self {
+        Self {
+            supports_over_clause: false,
+            supports_window_framing: false,
+            supports_distinct_modifier: true,
+            supports_null_handling_modifier: false,
+            supports_limit: false,
+            supports_order_by: false,
+            supports_having_modifier: true,
+            supports_where_modifier: true,
+            supports_group_by_modifier: true,
+            supports_safe_error_mode: true,
+            hide_supported_signatures: false,
+            sql_name: None,
+        }
+    }
+}
+
+impl FunctionOptions {
+    /// The default options (see each field for its default).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets [`supports_over_clause`](Self::supports_over_clause).
+    #[must_use]
+    pub const fn with_supports_over_clause(mut self, value: bool) -> Self {
+        self.supports_over_clause = value;
+        self
+    }
+
+    /// Sets [`supports_window_framing`](Self::supports_window_framing).
+    #[must_use]
+    pub const fn with_supports_window_framing(mut self, value: bool) -> Self {
+        self.supports_window_framing = value;
+        self
+    }
+
+    /// Sets [`supports_distinct_modifier`](Self::supports_distinct_modifier).
+    #[must_use]
+    pub const fn with_supports_distinct_modifier(mut self, value: bool) -> Self {
+        self.supports_distinct_modifier = value;
+        self
+    }
+
+    /// Sets [`supports_null_handling_modifier`](Self::supports_null_handling_modifier).
+    #[must_use]
+    pub const fn with_supports_null_handling_modifier(mut self, value: bool) -> Self {
+        self.supports_null_handling_modifier = value;
+        self
+    }
+
+    /// Sets [`supports_limit`](Self::supports_limit).
+    #[must_use]
+    pub const fn with_supports_limit(mut self, value: bool) -> Self {
+        self.supports_limit = value;
+        self
+    }
+
+    /// Sets [`supports_order_by`](Self::supports_order_by).
+    #[must_use]
+    pub const fn with_supports_order_by(mut self, value: bool) -> Self {
+        self.supports_order_by = value;
+        self
+    }
+
+    /// Sets [`supports_having_modifier`](Self::supports_having_modifier).
+    #[must_use]
+    pub const fn with_supports_having_modifier(mut self, value: bool) -> Self {
+        self.supports_having_modifier = value;
+        self
+    }
+
+    /// Sets [`supports_where_modifier`](Self::supports_where_modifier).
+    #[must_use]
+    pub const fn with_supports_where_modifier(mut self, value: bool) -> Self {
+        self.supports_where_modifier = value;
+        self
+    }
+
+    /// Sets [`supports_group_by_modifier`](Self::supports_group_by_modifier).
+    #[must_use]
+    pub const fn with_supports_group_by_modifier(mut self, value: bool) -> Self {
+        self.supports_group_by_modifier = value;
+        self
+    }
+
+    /// Sets [`supports_safe_error_mode`](Self::supports_safe_error_mode).
+    #[must_use]
+    pub const fn with_supports_safe_error_mode(mut self, value: bool) -> Self {
+        self.supports_safe_error_mode = value;
+        self
+    }
+
+    /// Sets [`hide_supported_signatures`](Self::hide_supported_signatures).
+    #[must_use]
+    pub const fn with_hide_supported_signatures(mut self, value: bool) -> Self {
+        self.hide_supported_signatures = value;
+        self
+    }
+
+    /// Sets [`sql_name`](Self::sql_name).
+    #[must_use]
+    pub fn with_sql_name(mut self, name: impl Into<String>) -> Self {
+        self.sql_name = Some(name.into());
+        self
+    }
+
+    /// The wire `FunctionOptions` message. Every flag is sent explicitly: the
+    /// host-side message defaults differ from an absent field's value (an absent
+    /// `supports_distinct_modifier` reads as `true`).
+    fn encode(&self, kind: FunctionKind) -> Vec<u8> {
+        let mut req = Vec::new();
+        // An analytic function must support OVER (the guest aborts otherwise).
+        let over = self.supports_over_clause || kind == FunctionKind::Analytic;
+        let flags = [
+            (
+                FUNCTION_OPTIONS_HIDE_SUPPORTED_SIGNATURES,
+                self.hide_supported_signatures,
+            ),
+            (
+                FUNCTION_OPTIONS_SUPPORTS_DISTINCT_MODIFIER,
+                self.supports_distinct_modifier,
+            ),
+            (
+                FUNCTION_OPTIONS_SUPPORTS_GROUP_BY_MODIFIER,
+                self.supports_group_by_modifier,
+            ),
+            (
+                FUNCTION_OPTIONS_SUPPORTS_HAVING_MODIFIER,
+                self.supports_having_modifier,
+            ),
+            (FUNCTION_OPTIONS_SUPPORTS_LIMIT, self.supports_limit),
+            (
+                FUNCTION_OPTIONS_SUPPORTS_NULL_HANDLING_MODIFIER,
+                self.supports_null_handling_modifier,
+            ),
+            (FUNCTION_OPTIONS_SUPPORTS_ORDER_BY, self.supports_order_by),
+            (FUNCTION_OPTIONS_SUPPORTS_OVER_CLAUSE, over),
+            (
+                FUNCTION_OPTIONS_SUPPORTS_SAFE_ERROR_MODE,
+                self.supports_safe_error_mode,
+            ),
+            (
+                FUNCTION_OPTIONS_SUPPORTS_WHERE_MODIFIER,
+                self.supports_where_modifier,
+            ),
+            (
+                FUNCTION_OPTIONS_SUPPORTS_WINDOW_FRAMING,
+                self.supports_window_framing,
+            ),
+        ];
+        for (field, value) in flags {
+            pb::append_bool(&mut req, field, value);
+        }
+        if let Some(name) = &self.sql_name {
+            pb::append_string(&mut req, FUNCTION_OPTIONS_SQL_NAME, name);
+        }
+        req
     }
 }
 
@@ -2650,6 +2915,13 @@ impl Module {
                 function.name
             )));
         }
+        if function.kind == FunctionKind::Scalar && function.options.supports_over_clause {
+            // The guest aborts ("Scalar functions cannot support the OVER clause").
+            return Err(Error::Protocol(format!(
+                "scalar function `{}` cannot support an OVER clause; use FunctionKind::Aggregate or FunctionKind::Analytic",
+                function.name
+            )));
+        }
         let mut signature_ptrs = Vec::with_capacity(function.signatures.len());
         for signature in &function.signatures {
             let result_arg = self.build_argument_type(type_factory, &signature.return_type)?;
@@ -2661,7 +2933,7 @@ impl Module {
             handles.push(handle);
         }
 
-        let handle = self.new_function(&function.name, function.kind.mode(), &signature_ptrs)?;
+        let handle = self.new_function(function, &signature_ptrs)?;
         self.register_function(catalog, handle.ptr())?;
         handles.push(handle);
         Ok(())
@@ -2756,14 +3028,19 @@ impl Module {
 
     /// Builds a `Function` named `name` with the given `mode`, carrying every
     /// `signatures` entry (field 4 is repeated).
-    fn new_function(&mut self, name: &str, mode: i32, signatures: &[u64]) -> Result<Handle, Error> {
+    fn new_function(
+        &mut self,
+        function: &FunctionDef,
+        signatures: &[u64],
+    ) -> Result<Handle, Error> {
         let mut req = Vec::new();
-        pb::append_string(&mut req, 1, name);
+        pb::append_string(&mut req, 1, &function.name);
         pb::append_string(&mut req, 2, USER_FUNCTION_GROUP);
-        pb::append_int32(&mut req, 3, mode);
+        pb::append_int32(&mut req, 3, function.kind.mode());
         for &signature in signatures {
             pb::append_handle(&mut req, 4, signature);
         }
+        pb::append_submessage(&mut req, 5, &function.options.encode(function.kind));
         self.acquire_handle(
             SVC_FUNCTION,
             MID_NEW_FUNCTION,

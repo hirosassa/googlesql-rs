@@ -89,7 +89,7 @@ compile_error!(
 
 pub use analyzer::{
     ArgumentType, Catalog, ColumnDef, ColumnType, ConstantDef, ConstantValue, EnumDef, EnumValue,
-    ErrorMessageMode, FunctionDef, FunctionKind, GraphEdgeTableDef, GraphLabelDef,
+    ErrorMessageMode, FunctionDef, FunctionKind, FunctionOptions, GraphEdgeTableDef, GraphLabelDef,
     GraphNodeReferenceDef, GraphNodeTableDef, GraphPropertyDef, LanguageFeature, LanguageVersion,
     NameResolutionMode, NamedCatalog, NamedType, ProcedureDef, ProductMode, PropertyGraphDef,
     QueryParameter, SignatureDef, StatementKind, StructField, TableDef, TvfArgument, TvfDef,
