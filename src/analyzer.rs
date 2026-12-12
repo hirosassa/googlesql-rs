@@ -39,6 +39,7 @@ const MID_ADD_EXPRESSION_COLUMN: i32 = 2;
 const MID_SET_PARSE_LOCATION_RECORD_TYPE: i32 = 77;
 const MID_SET_LANGUAGE: i32 = 74;
 const MID_SET_PARAMETER_MODE: i32 = 76;
+const MID_SET_ERROR_MESSAGE_MODE: i32 = 69;
 const MID_FREE_ANALYZER_OPTIONS: i32 = 86;
 
 /// `ParameterMode::PARAMETER_POSITIONAL`: query parameters are written `?` and
@@ -1053,7 +1054,46 @@ impl ProductMode {
     }
 }
 
+/// How `GoogleSQL` renders an analysis error's message, set via
+/// [`Module::set_error_message_mode`].
+///
+/// The mode changes only the text of [`SqlError::message`](crate::SqlError::message);
+/// the error's kind and structured location are derived from it where present.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ErrorMessageMode {
+    /// `ERROR_MESSAGE_WITH_PAYLOAD`: the bare message, with the location carried
+    /// in a structured payload.
+    WithPayload,
+    /// `ERROR_MESSAGE_ONE_LINE`: a single line with the location appended as
+    /// `[at line:column]`.
+    OneLine,
+    /// `ERROR_MESSAGE_MULTI_LINE_WITH_CARET`: the message followed by the
+    /// offending source line and a caret under the error position.
+    MultiLineWithCaret,
+}
+
+impl ErrorMessageMode {
+    /// The `GoogleSQL` `ErrorMessageMode` wire value (numbered from 1).
+    const fn raw(self) -> i32 {
+        match self {
+            Self::WithPayload => 1,
+            Self::OneLine => 2,
+            Self::MultiLineWithCaret => 3,
+        }
+    }
+}
+
 impl Module {
+    /// Selects how analysis errors render their message.
+    ///
+    /// Applies to every subsequent analysis on this [`Module`]. See
+    /// [`ErrorMessageMode`] for the choices; when never called, `GoogleSQL`'s own
+    /// default is left in place.
+    pub const fn set_error_message_mode(&mut self, mode: ErrorMessageMode) {
+        self.set_error_message_mode_raw(mode.raw());
+    }
+
     /// Restricts analysis to the given statement kinds; other kinds then fail
     /// with a "Statement not supported" error.
     ///
@@ -1689,6 +1729,9 @@ impl Module {
         }
         if opts.positional_parameters {
             self.set_options_int32(options, MID_SET_PARAMETER_MODE, PARAMETER_MODE_POSITIONAL)?;
+        }
+        if let Some(mode) = self.error_message_mode() {
+            self.set_options_int32(options, MID_SET_ERROR_MESSAGE_MODE, mode)?;
         }
         Ok(())
     }

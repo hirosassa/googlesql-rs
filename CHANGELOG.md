@@ -13,6 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   enum (`Scalar`, `Array`, `Exists`, `Value`): distinguishes `ARRAY(SELECT ...)`,
   `EXISTS(SELECT ...)` and a plain scalar `(SELECT ...)` on `ASTExpressionSubquery`
   nodes (`None` for every other kind). An unknown wire value is `Error::Protocol`.
+- `Module::set_error_message_mode()` and the `#[non_exhaustive]` `ErrorMessageMode`
+  enum (`WithPayload`, `OneLine`, `MultiLineWithCaret`): selects how analysis
+  errors render their message. The default matches `OneLine` (`... [at line:col]`);
+  `MultiLineWithCaret` appends the source line and a caret.
+
+### Fixed
+
+- `SqlError::location()` now also recognises the `[at line:column]` suffix when
+  it ends the first line of a multi-line message (`MultiLineWithCaret` mode).
 
 ## [0.4.2] - 2026-11-27
 

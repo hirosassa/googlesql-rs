@@ -73,8 +73,15 @@ impl ErrorLocation {
     ///
     /// `GoogleSQL` appends the position as the last token of the message, e.g.
     /// `Table not found: t [at 1:15]`. A message with no such suffix (or a
-    /// non-numeric one) yields `None`.
+    /// non-numeric one) yields `None`. In multi-line-with-caret mode the suffix
+    /// ends the first line instead, with the source line and caret following, so
+    /// the first line is tried when the whole message has no trailing suffix.
     fn parse_suffix(message: &str) -> Option<Self> {
+        Self::parse_trailing_suffix(message)
+            .or_else(|| Self::parse_trailing_suffix(message.lines().next()?))
+    }
+
+    fn parse_trailing_suffix(message: &str) -> Option<Self> {
         let inside = message.trim_end().strip_suffix(']')?.rsplit_once("[at ")?.1;
         let (line_part, column) = inside.rsplit_once(':')?;
         // A filename-qualified suffix reads `file:line:column`; keep the last
@@ -348,6 +355,12 @@ mod tests {
     fn caret_snippet_without_location_yields_none() {
         let err = SqlError::from("ParseStatement returned null");
         assert_eq!(err.caret_snippet("SELECT 1"), None);
+    }
+
+    #[test]
+    fn parses_location_from_the_first_line_of_a_caret_message() {
+        let err = SqlError::from("Table not found: t [at 2:6]\nFROM t\n     ^");
+        assert_eq!(err.location(), Some(ErrorLocation { line: 2, column: 6 }));
     }
 
     #[test]

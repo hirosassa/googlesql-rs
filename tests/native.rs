@@ -15,7 +15,7 @@
     reason = "test code: a failed setup step should surface as a panic"
 )]
 
-use googlesql::Module;
+use googlesql::{ErrorMessageMode, Module};
 
 mod common;
 
@@ -40,4 +40,32 @@ fn new_native_is_usable_from_the_public_api() {
 #[test]
 fn deeply_nested_sql_is_an_error_not_a_stack_overflow() {
     common::assert_deep_sql_is_an_error(Module::new_native);
+}
+
+/// Every `ErrorMessageMode` must render an analysis error byte for byte the same
+/// as the wasmtime baseline, since the mode is applied through the ABI.
+#[test]
+fn native_error_message_modes_match_wasmtime() {
+    const SQL: &str = "SELECT x\nFROM missing_table";
+
+    for mode in [
+        ErrorMessageMode::WithPayload,
+        ErrorMessageMode::OneLine,
+        ErrorMessageMode::MultiLineWithCaret,
+    ] {
+        let mut engine = Module::new_native().expect("construct the engine under test");
+        let mut wasmtime = Module::new().expect("construct the wasmtime module");
+        engine.set_error_message_mode(mode);
+        wasmtime.set_error_message_mode(mode);
+
+        let actual = engine.analyze_statement(SQL).expect_err("engine rejects");
+        let expected = wasmtime
+            .analyze_statement(SQL)
+            .expect_err("wasmtime rejects");
+        assert_eq!(
+            format!("{actual:?}"),
+            format!("{expected:?}"),
+            "error rendering differs for {mode:?}",
+        );
+    }
 }

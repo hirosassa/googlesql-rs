@@ -10,10 +10,10 @@
 
 use googlesql::{
     Catalog, ColumnDef, ColumnType, ConstantDef, ConstantValue, EnumDef, EnumValue, Error,
-    FunctionDef, FunctionKind, GraphEdgeTableDef, GraphLabelDef, GraphNodeReferenceDef,
-    GraphNodeTableDef, GraphPropertyDef, LanguageFeature, Module, NamedCatalog, NamedType,
-    ProcedureDef, ProductMode, PropertyGraphDef, QueryParameter, StatementKind, StructField,
-    TableDef, TvfArgument, TvfDef,
+    ErrorMessageMode, FunctionDef, FunctionKind, GraphEdgeTableDef, GraphLabelDef,
+    GraphNodeReferenceDef, GraphNodeTableDef, GraphPropertyDef, LanguageFeature, Module,
+    NamedCatalog, NamedType, ProcedureDef, ProductMode, PropertyGraphDef, QueryParameter,
+    StatementKind, StructField, TableDef, TvfArgument, TvfDef,
 };
 
 #[test]
@@ -2260,4 +2260,64 @@ fn undeclared_parameter_types_resolves_against_the_catalog() {
         .unwrap();
 
     assert_eq!(types, vec!["INT64"]);
+}
+
+const MISSING_TABLE_SQL: &str = "SELECT x\nFROM missing_table";
+
+fn analysis_error_in(module: &mut Module) -> googlesql::SqlError {
+    match module.analyze_statement(MISSING_TABLE_SQL) {
+        Err(googlesql::Error::GoogleSql(e)) => e,
+        other => panic!("expected a GoogleSql error, got: {other:?}"),
+    }
+}
+
+fn analysis_error_with(mode: Option<ErrorMessageMode>) -> googlesql::SqlError {
+    let mut module = Module::new().unwrap();
+    if let Some(mode) = mode {
+        module.set_error_message_mode(mode);
+    }
+    analysis_error_in(&mut module)
+}
+
+#[test]
+fn error_message_mode_defaults_to_one_line_with_a_location_suffix() {
+    let err = analysis_error_with(None);
+    assert_eq!(err.message(), "Table not found: missing_table [at 2:6]");
+    assert_eq!(err.location().map(|l| (l.line(), l.column())), Some((2, 6)));
+}
+
+#[test]
+fn one_line_error_message_mode_matches_the_default() {
+    assert_eq!(
+        analysis_error_with(Some(ErrorMessageMode::OneLine)),
+        analysis_error_with(None),
+    );
+}
+
+#[test]
+fn with_payload_error_message_mode_drops_the_inline_location() {
+    let err = analysis_error_with(Some(ErrorMessageMode::WithPayload));
+    assert_eq!(err.message(), "Table not found: missing_table");
+    assert_eq!(err.location(), None);
+}
+
+#[test]
+fn multi_line_error_message_mode_appends_the_source_line_and_caret() {
+    let err = analysis_error_with(Some(ErrorMessageMode::MultiLineWithCaret));
+    assert_eq!(
+        err.message(),
+        "Table not found: missing_table [at 2:6]\nFROM missing_table\n     ^"
+    );
+    // The `[at line:column]` suffix ends the first line, so the structured
+    // location survives even though the message continues past it.
+    assert_eq!(err.location().map(|l| (l.line(), l.column())), Some((2, 6)));
+}
+
+#[test]
+fn error_message_mode_can_be_switched_back() {
+    let mut module = Module::new().unwrap();
+    module.set_error_message_mode(ErrorMessageMode::WithPayload);
+    module.set_error_message_mode(ErrorMessageMode::OneLine);
+    let err = analysis_error_in(&mut module);
+    assert_eq!(err.message(), "Table not found: missing_table [at 2:6]");
 }

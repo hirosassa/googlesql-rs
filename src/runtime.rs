@@ -94,6 +94,10 @@ pub struct Module {
     /// resolved type names. Set by
     /// [`Module::set_product_mode`](crate::Module::set_product_mode).
     product_mode: i32,
+    /// The `ErrorMessageMode` wire value applied to each analysis's
+    /// `AnalyzerOptions`, or `None` to leave `GoogleSQL`'s own default in place.
+    /// Set by [`Module::set_error_message_mode`](crate::Module::set_error_message_mode).
+    error_message_mode: Option<i32>,
     /// The `DescriptorPool` handle in effect for the current analysis, or `None`
     /// when no proto descriptors are registered.
     ///
@@ -296,6 +300,7 @@ impl Module {
             supported_statement_kinds: Vec::new(),
             language_feature_mode: LanguageFeatureMode::Maximum(Vec::new()),
             product_mode: PRODUCT_MODE_INTERNAL,
+            error_message_mode: None,
             scratch: Vec::new(),
             req_scratch_ptr: 0,
             req_scratch_cap: 0,
@@ -488,6 +493,18 @@ impl Module {
     pub(crate) const fn set_product_mode_raw(&mut self, mode: i32) {
         self.product_mode = mode;
         self.cached_language_options = None;
+    }
+
+    /// The `ErrorMessageMode` wire value to apply to `AnalyzerOptions`, if set.
+    pub(crate) const fn error_message_mode(&self) -> Option<i32> {
+        self.error_message_mode
+    }
+
+    /// Sets the `ErrorMessageMode` wire value used by every subsequent analysis.
+    /// The `AnalyzerOptions` handle is rebuilt per analysis, so no cache needs
+    /// invalidating.
+    pub(crate) const fn set_error_message_mode_raw(&mut self, mode: i32) {
+        self.error_message_mode = Some(mode);
     }
 
     /// Restricts the analyzer to the given `ResolvedNodeKind` wire values, or
