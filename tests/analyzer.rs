@@ -2885,3 +2885,234 @@ fn function_options_change_analysis() {
 fn function_signature_options_change_analysis() {
     common::assert_function_signature_options_change_analysis(Module::new);
 }
+
+fn catalog_with_table_t(column_type: ColumnType) -> Catalog {
+    Catalog {
+        tables: vec![TableDef {
+            name: "t".into(),
+            columns: vec![ColumnDef {
+                name: "a".into(),
+                ty: column_type,
+            }],
+        }],
+        ..Catalog::default()
+    }
+}
+
+/// `kind` plus every descendant kind, depth first: a structural fingerprint of a
+/// resolved tree that does not depend on `ResolvedNode` being comparable.
+fn tree_shape(node: &googlesql::ResolvedNode) -> Vec<String> {
+    let mut shape = vec![node.kind().to_owned()];
+    for child in node.children() {
+        shape.extend(tree_shape(child));
+    }
+    shape
+}
+
+#[test]
+fn analyze_statements_in_resolves_every_statement_against_the_catalog() {
+    let mut module = Module::new().unwrap();
+    let catalog = catalog_with_table_t(ColumnType::Int64);
+
+    let count = module
+        .analyze_statements_in("SELECT a FROM t; SELECT COUNT(*) FROM t", &catalog)
+        .unwrap();
+    assert_eq!(count, 2);
+
+    // A later statement that does not resolve fails the whole call, not just
+    // that statement, and the module stays usable.
+    let result = module.analyze_statements_in("SELECT a FROM t; SELECT a FROM missing", &catalog);
+    assert!(matches!(result, Err(Error::GoogleSql(_))), "got {result:?}");
+    assert_eq!(
+        module.analyze_statements_in("SELECT 1", &catalog).unwrap(),
+        1
+    );
+}
+
+#[test]
+fn undeclared_parameter_types_in_infers_the_type_from_a_catalog_column() {
+    let mut module = Module::new().unwrap();
+
+    // The inferred type follows the catalog column the `?` is compared with, so
+    // the same SQL yields different types against different catalogs.
+    for (column_type, expected) in [
+        (ColumnType::Int64, "INT64"),
+        (ColumnType::String, "STRING"),
+        (ColumnType::Bool, "BOOL"),
+    ] {
+        let types = module
+            .undeclared_parameter_types_in(
+                "SELECT a FROM t WHERE a = ?",
+                &catalog_with_table_t(column_type),
+            )
+            .unwrap();
+        assert_eq!(types, vec![expected]);
+    }
+
+    let result = module.undeclared_parameter_types_in("SELECT ? FROM missing", &Catalog::default());
+    assert!(matches!(result, Err(Error::GoogleSql(_))), "got {result:?}");
+}
+
+#[test]
+fn referenced_tables_in_reports_only_the_columns_read() {
+    let mut module = Module::new().unwrap();
+    let catalog = Catalog {
+        tables: vec![TableDef {
+            name: "t".into(),
+            columns: ["a", "b", "c"]
+                .map(|name| ColumnDef {
+                    name: name.into(),
+                    ty: ColumnType::Int64,
+                })
+                .to_vec(),
+        }],
+        ..Catalog::default()
+    };
+
+    let refs = module
+        .referenced_tables_in("SELECT c, a FROM t", &catalog)
+        .unwrap();
+
+    // Column pruning applies on the catalog path too: `b` is never read.
+    assert_eq!(refs.len(), 1);
+    assert_eq!(refs[0].name(), "t");
+    let mut columns = refs[0].columns().to_vec();
+    columns.sort();
+    assert_eq!(columns, ["a", "c"]);
+
+    let result = module.referenced_tables_in("SELECT x FROM missing", &catalog);
+    assert!(matches!(result, Err(Error::GoogleSql(_))), "got {result:?}");
+}
+
+#[test]
+fn resolved_tree_in_matches_the_table_slice_form() {
+    let mut module = Module::new().unwrap();
+    let catalog = catalog_with_table_t(ColumnType::Int64);
+    let sql = "SELECT a + 1 FROM t WHERE a > 0";
+
+    let via_catalog = module.resolved_tree_in(sql, &catalog).unwrap().unwrap();
+    let via_tables = module.resolved_tree(sql, &catalog.tables).unwrap().unwrap();
+
+    assert_eq!(tree_shape(&via_catalog), tree_shape(&via_tables));
+    assert!(
+        tree_shape(&via_catalog)
+            .iter()
+            .any(|kind| kind.contains("FilterScan")),
+        "the WHERE clause must show up as a filter scan: {:?}",
+        tree_shape(&via_catalog)
+    );
+}
+
+/// One statement per `StatementKind`, all valid against a catalog with `t(a)`.
+fn statement_kind_samples() -> [(StatementKind, &'static str); 12] {
+    [
+        (StatementKind::Query, "SELECT a FROM t"),
+        (StatementKind::Insert, "INSERT INTO t (a) VALUES (1)"),
+        (StatementKind::Update, "UPDATE t SET a = 1 WHERE true"),
+        (StatementKind::Delete, "DELETE FROM t WHERE true"),
+        (
+            StatementKind::Merge,
+            "MERGE t AS x USING t AS y ON x.a = y.a WHEN MATCHED THEN DELETE",
+        ),
+        (StatementKind::CreateTable, "CREATE TABLE n (a INT64)"),
+        (
+            StatementKind::CreateTableAsSelect,
+            "CREATE TABLE n AS SELECT a FROM t",
+        ),
+        (
+            StatementKind::CreateView,
+            "CREATE VIEW v AS SELECT a FROM t",
+        ),
+        (
+            StatementKind::CreateMaterializedView,
+            "CREATE MATERIALIZED VIEW v AS SELECT a FROM t",
+        ),
+        (
+            StatementKind::CreateExternalTable,
+            "CREATE EXTERNAL TABLE e (a INT64) OPTIONS ()",
+        ),
+        (
+            StatementKind::CreateFunction,
+            "CREATE FUNCTION f(x INT64) AS (x)",
+        ),
+        (
+            StatementKind::CreateRowAccessPolicy,
+            "CREATE ROW ACCESS POLICY p ON t GRANT TO ('user:a@b.c') FILTER USING (true)",
+        ),
+    ]
+}
+
+#[test]
+fn each_statement_kind_admits_exactly_its_own_statements() {
+    let catalog = catalog_with_table_t(ColumnType::Int64);
+    let samples = statement_kind_samples();
+    let mut module = Module::new().unwrap();
+
+    for (kind, sql) in samples {
+        // Guard the oracle: the sample is valid when nothing is restricted.
+        module.set_supported_statement_kinds(&[]);
+        module
+            .analyze_statement_in(sql, &catalog)
+            .unwrap_or_else(|e| panic!("sample for {kind:?} must be valid: {e}"));
+
+        // Allowing only `kind` admits it ...
+        module.set_supported_statement_kinds(&[kind]);
+        assert!(
+            module.analyze_statement_in(sql, &catalog).is_ok(),
+            "{kind:?} must admit its own statement"
+        );
+
+        // ... while every other kind's wire id is a different statement, so a
+        // mis-mapped id (one kind routed to another's id) is caught here.
+        //
+        // A query is the exception: upstream admits `SELECT` whenever any kind is
+        // restricted, so it is neither rejected here nor a proof of `kind`'s id.
+        for (other, other_sql) in samples
+            .iter()
+            .filter(|(other, _)| *other != kind && *other != StatementKind::Query)
+        {
+            let result = module.analyze_statement_in(other_sql, &catalog);
+            assert!(
+                matches!(result, Err(Error::GoogleSql(_))),
+                "allowing only {kind:?} must reject the {other:?} statement, got {result:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn each_language_feature_gates_its_own_syntax() {
+    // (feature, SQL that needs it); the catalog supplies `t(a INT64)`.
+    let cases = [
+        (
+            LanguageFeature::AnalyticFunctions,
+            "SELECT SUM(a) OVER () FROM t",
+        ),
+        (
+            LanguageFeature::Tablesample,
+            "SELECT a FROM t TABLESAMPLE BERNOULLI (10 PERCENT)",
+        ),
+        (LanguageFeature::NumericType, "SELECT NUMERIC '1'"),
+        (LanguageFeature::Geography, "SELECT CAST(NULL AS GEOGRAPHY)"),
+        (LanguageFeature::JsonType, "SELECT JSON '1'"),
+        (LanguageFeature::IntervalType, "SELECT INTERVAL 1 DAY"),
+    ];
+    let catalog = catalog_with_table_t(ColumnType::Int64);
+    let mut module = Module::new().unwrap();
+
+    for (feature, sql) in cases {
+        module.enable_only_language_features(&[feature]);
+        let enabled = module.analyze_statement_in(sql, &catalog);
+        assert!(
+            enabled.is_ok(),
+            "{feature:?} alone must admit {sql}: {enabled:?}"
+        );
+
+        module.enable_only_language_features(&[]);
+        let disabled = module.analyze_statement_in(sql, &catalog);
+        assert!(
+            matches!(disabled, Err(Error::GoogleSql(_))),
+            "without {feature:?}, {sql} must be rejected, got {disabled:?}"
+        );
+    }
+}

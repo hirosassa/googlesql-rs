@@ -236,6 +236,34 @@ fn every_binary_operator_token_maps_to_its_variant() {
 }
 
 #[test]
+fn byte_range_slices_back_to_the_node_source_text() {
+    let mut module = Module::new().unwrap();
+    let sql = "SELECT  alpha,\n  beta + 1 FROM tbl";
+    let parsed = module.parse_statement(sql).unwrap();
+
+    let mut texts = Vec::new();
+    collect_texts(parsed.root(), sql, &mut texts);
+
+    // Offsets are byte offsets into the original text, across whitespace and a
+    // newline, so they must reproduce each token exactly.
+    for expected in ["alpha", "beta + 1", "tbl"] {
+        assert!(
+            texts.iter().any(|t| t == expected),
+            "no node spans {expected:?}; spans: {texts:?}"
+        );
+    }
+}
+
+fn collect_texts(node: &googlesql::AstNode, sql: &str, out: &mut Vec<String>) {
+    if let Some(range) = node.byte_range() {
+        out.push(sql[range].to_owned());
+    }
+    for child in node.children() {
+        collect_texts(child, sql, out);
+    }
+}
+
+#[test]
 fn every_unary_operator_token_maps_to_its_variant() {
     use googlesql::UnaryOp::{BitwiseNot, IsNotUnknown, IsUnknown, Minus, Not, Plus};
     let cases = [
