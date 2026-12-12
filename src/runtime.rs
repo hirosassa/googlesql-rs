@@ -25,12 +25,20 @@ const MID_DISABLE_LANGUAGE_FEATURE: i32 = 4;
 const MID_DISABLE_ALL_LANGUAGE_FEATURES: i32 = 3;
 const MID_ENABLE_LANGUAGE_FEATURE: i32 = 6;
 const MID_SET_PRODUCT_MODE: i32 = 28;
+const MID_SET_NAME_RESOLUTION_MODE: i32 = 27;
+const MID_ENABLE_RESERVABLE_KEYWORD: i32 = 9;
+const MID_ENABLE_ALL_RESERVABLE_KEYWORDS: i32 = 5;
 
 /// `ProductMode::PRODUCT_INTERNAL`: the default type surface (e.g. `DOUBLE`,
 /// `INT64`). `GoogleSQL` numbers its `ProductMode` enum from 1, so this is 1, not 0.
 /// The public [`ProductMode`](crate::ProductMode) enum owns the wire mapping;
 /// this is only the default the `Module` starts with.
 const PRODUCT_MODE_INTERNAL: i32 = 1;
+
+/// `NameResolutionMode::NAME_RESOLUTION_DEFAULT`, numbered from 1 like
+/// `ProductMode`. The public [`NameResolutionMode`](crate::NameResolutionMode)
+/// enum owns the wire mapping; this is only the default the `Module` starts with.
+const NAME_RESOLUTION_MODE_DEFAULT: i32 = 1;
 
 /// How the analyzer's optional [`LanguageFeature`](crate::LanguageFeature) set
 /// is built for [`Module::language_options`].
@@ -94,6 +102,17 @@ pub struct Module {
     /// resolved type names. Set by
     /// [`Module::set_product_mode`](crate::Module::set_product_mode).
     product_mode: i32,
+    /// The `NameResolutionMode` wire value (DEFAULT by default) applied when
+    /// [`Module::language_options`] (re)builds its handle. Set by
+    /// [`Module::set_name_resolution_mode`](crate::Module::set_name_resolution_mode).
+    name_resolution_mode: i32,
+    /// Blanket `EnableAllReservableKeywords` setting, applied before the
+    /// per-keyword overrides, or `None` to leave `GoogleSQL`'s default in place.
+    all_reservable_keywords: Option<bool>,
+    /// Per-keyword `EnableReservableKeyword` overrides in call order, applied
+    /// when [`Module::language_options`] (re)builds its handle. A keyword appears
+    /// at most once; a later call for it replaces the earlier one.
+    reservable_keywords: Vec<(String, bool)>,
     /// The `ErrorMessageMode` wire value applied to each analysis's
     /// `AnalyzerOptions`, or `None` to leave `GoogleSQL`'s own default in place.
     /// Set by [`Module::set_error_message_mode`](crate::Module::set_error_message_mode).
@@ -300,6 +319,9 @@ impl Module {
             supported_statement_kinds: Vec::new(),
             language_feature_mode: LanguageFeatureMode::Maximum(Vec::new()),
             product_mode: PRODUCT_MODE_INTERNAL,
+            name_resolution_mode: NAME_RESOLUTION_MODE_DEFAULT,
+            all_reservable_keywords: None,
+            reservable_keywords: Vec::new(),
             error_message_mode: None,
             scratch: Vec::new(),
             req_scratch_ptr: 0,
@@ -400,6 +422,29 @@ impl Module {
         if let Some(ptr) = self.cached_language_options {
             return Ok(ptr);
         }
+        let ptr = self.build_language_options()?;
+        self.cached_language_options = Some(ptr);
+        Ok(ptr)
+    }
+
+    /// The `LanguageOptions` handle to wire into a `ParserOptions`.
+    ///
+    /// Wiring a handle into a parse clears its reserved-keyword set (observed
+    /// identically on every backend), which would silently drop the setting for
+    /// later parses and analyses sharing the cached handle. So when reservable
+    /// keywords are configured, parses get a fresh uncached handle each time;
+    /// otherwise this is the cached one. Fresh handles are reclaimed with the
+    /// `Store`, like the cache's own.
+    pub(crate) fn parser_language_options(&mut self) -> Result<u64, Error> {
+        if self.all_reservable_keywords.is_some() || !self.reservable_keywords.is_empty() {
+            self.build_language_options()
+        } else {
+            self.language_options()
+        }
+    }
+
+    /// Builds a new `LanguageOptions` handle from the current settings.
+    fn build_language_options(&mut self) -> Result<u64, Error> {
         let ptr = self.new_handle(SVC_LANGUAGE_OPTIONS, MID_NEW_LANGUAGE_OPTIONS, &[])?;
         // Establish the optional feature set: either the maximum minus a disabled
         // list, or the minimal set plus an enabled list. Clone the small mode so
@@ -476,7 +521,37 @@ impl Module {
         let resp = self.invoke(SVC_LANGUAGE_OPTIONS, MID_SET_PRODUCT_MODE, &mode_req)?;
         crate::error::check_error(&resp)?;
 
-        self.cached_language_options = Some(ptr);
+        let mut name_req = Vec::new();
+        pb::append_handle(&mut name_req, 1, ptr);
+        pb::append_int32(&mut name_req, 2, self.name_resolution_mode);
+        let resp = self.invoke(
+            SVC_LANGUAGE_OPTIONS,
+            MID_SET_NAME_RESOLUTION_MODE,
+            &name_req,
+        )?;
+        crate::error::check_error(&resp)?;
+
+        // The blanket setting goes first so the per-keyword overrides refine it.
+        if let Some(reserved) = self.all_reservable_keywords {
+            let mut req = Vec::new();
+            pb::append_handle(&mut req, 1, ptr);
+            pb::append_bool(&mut req, 2, reserved);
+            let resp = self.invoke(
+                SVC_LANGUAGE_OPTIONS,
+                MID_ENABLE_ALL_RESERVABLE_KEYWORDS,
+                &req,
+            )?;
+            crate::error::check_error(&resp)?;
+        }
+        for (keyword, reserved) in self.reservable_keywords.clone() {
+            let mut req = Vec::new();
+            pb::append_handle(&mut req, 1, ptr);
+            pb::append_string(&mut req, 2, &keyword);
+            pb::append_bool(&mut req, 3, reserved);
+            let resp = self.invoke(SVC_LANGUAGE_OPTIONS, MID_ENABLE_RESERVABLE_KEYWORD, &req)?;
+            crate::error::check_error(&resp)?;
+        }
+
         Ok(ptr)
     }
 
@@ -492,6 +567,41 @@ impl Module {
     /// `Store`, matching the cache's existing no-free policy.
     pub(crate) const fn set_product_mode_raw(&mut self, mode: i32) {
         self.product_mode = mode;
+        self.cached_language_options = None;
+    }
+
+    /// Sets the `NameResolutionMode` wire value and invalidates the cached
+    /// [`LanguageOptions`](Self::language_options) handle, matching
+    /// [`set_product_mode_raw`](Self::set_product_mode_raw).
+    pub(crate) const fn set_name_resolution_mode_raw(&mut self, mode: i32) {
+        self.name_resolution_mode = mode;
+        self.cached_language_options = None;
+    }
+
+    /// Records a per-keyword reservable-keyword override, replacing any earlier
+    /// one for the same keyword, and invalidates the cached
+    /// [`LanguageOptions`](Self::language_options) handle. The keyword is only
+    /// validated by `GoogleSQL` when the handle is next built.
+    pub(crate) fn set_reservable_keyword_raw(&mut self, keyword: &str, reserved: bool) {
+        match self
+            .reservable_keywords
+            .iter_mut()
+            .find(|(k, _)| k == keyword)
+        {
+            Some(entry) => entry.1 = reserved,
+            None => self
+                .reservable_keywords
+                .push((keyword.to_owned(), reserved)),
+        }
+        self.cached_language_options = None;
+    }
+
+    /// Sets the blanket reservable-keyword state and drops the per-keyword
+    /// overrides, since the blanket call supersedes whatever came before it.
+    /// Invalidates the cached [`LanguageOptions`](Self::language_options) handle.
+    pub(crate) fn set_all_reservable_keywords_raw(&mut self, reserved: bool) {
+        self.all_reservable_keywords = Some(reserved);
+        self.reservable_keywords.clear();
         self.cached_language_options = None;
     }
 

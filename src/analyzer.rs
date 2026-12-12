@@ -1054,6 +1054,32 @@ impl ProductMode {
     }
 }
 
+/// How `GoogleSQL` resolves names that could refer to both a column and a range
+/// variable (table alias), set via [`Module::set_name_resolution_mode`].
+///
+/// The default is [`NameResolutionMode::Default`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum NameResolutionMode {
+    /// `NAME_RESOLUTION_DEFAULT`: the permissive resolution. The default.
+    #[default]
+    Default,
+    /// `NAME_RESOLUTION_STRICT`: a name that is ambiguous between a column and a
+    /// range variable is an error instead of being resolved implicitly.
+    Strict,
+}
+
+impl NameResolutionMode {
+    /// The `GoogleSQL` `NameResolutionMode` wire value. The enum is numbered from
+    /// 1, so `Default` is 1 and `Strict` is 2.
+    const fn raw(self) -> i32 {
+        match self {
+            Self::Default => 1,
+            Self::Strict => 2,
+        }
+    }
+}
+
 /// How `GoogleSQL` renders an analysis error's message, set via
 /// [`Module::set_error_message_mode`].
 ///
@@ -1116,6 +1142,34 @@ impl Module {
     /// type names it returns.
     pub const fn set_product_mode(&mut self, mode: ProductMode) {
         self.set_product_mode_raw(mode.raw());
+    }
+
+    /// Selects how names that are ambiguous between a column and a range variable
+    /// resolve.
+    ///
+    /// The default is [`NameResolutionMode::Default`]. The mode applies to every
+    /// subsequent analysis on this [`Module`].
+    pub const fn set_name_resolution_mode(&mut self, mode: NameResolutionMode) {
+        self.set_name_resolution_mode_raw(mode.raw());
+    }
+
+    /// Makes the keyword reserved (`true`) or not (`false`) for this [`Module`]'s
+    /// parser and analyzer.
+    ///
+    /// Only keywords `GoogleSQL` allows to be reserved are accepted; any other
+    /// keyword makes the next parse or analysis fail with an error. A later call
+    /// for the same keyword replaces the earlier one. The setting applies to every
+    /// subsequent parse and analysis.
+    pub fn enable_reservable_keyword(&mut self, keyword: &str, reserved: bool) {
+        self.set_reservable_keyword_raw(keyword, reserved);
+    }
+
+    /// Makes every reservable keyword reserved (`true`) or not (`false`).
+    ///
+    /// Supersedes any earlier [`enable_reservable_keyword`](Self::enable_reservable_keyword)
+    /// calls; call that afterwards to refine individual keywords.
+    pub fn enable_all_reservable_keywords(&mut self, reserved: bool) {
+        self.set_all_reservable_keywords_raw(reserved);
     }
 
     /// Turns off the given language features, which are otherwise all enabled.
