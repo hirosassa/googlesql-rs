@@ -9,8 +9,8 @@
 )]
 
 use googlesql::{
-    Catalog, ColumnDef, ColumnType, ConstantDef, ConstantValue, EnumDef, EnumValue, Error,
-    ErrorMessageMode, FunctionDef, FunctionKind, GraphEdgeTableDef, GraphLabelDef,
+    ArgumentType, Catalog, ColumnDef, ColumnType, ConstantDef, ConstantValue, EnumDef, EnumValue,
+    Error, ErrorMessageMode, FunctionDef, FunctionKind, GraphEdgeTableDef, GraphLabelDef,
     GraphNodeReferenceDef, GraphNodeTableDef, GraphPropertyDef, LanguageFeature, LanguageVersion,
     Module, NameResolutionMode, NamedCatalog, NamedType, ProcedureDef, ProductMode,
     PropertyGraphDef, QueryParameter, SignatureDef, StatementKind, StructField, TableDef,
@@ -2660,4 +2660,192 @@ fn function_builder_defaults_and_shortcuts() {
     let agg = FunctionDef::aggregate("g", [ColumnType::Int64], ColumnType::Int64);
     assert_eq!(agg.kind, FunctionKind::Aggregate);
     assert_eq!(agg.signatures.len(), 1);
+}
+
+/// Output column type names of `sql` under a catalog holding only `function`.
+fn template_result(function: FunctionDef, sql: &str) -> Result<Vec<String>, googlesql::Error> {
+    let mut module = Module::new()?;
+    let catalog = Catalog {
+        functions: vec![function],
+        ..Catalog::default()
+    };
+    module
+        .analyze_output_columns_in(sql, &catalog)
+        .map(|columns| columns.iter().map(|c| c.type_name().to_owned()).collect())
+}
+
+fn identity() -> FunctionDef {
+    FunctionDef::scalar("f", [ArgumentType::Any(1)], ArgumentType::Any(1))
+}
+
+#[test]
+fn any_type_return_follows_the_argument_type() {
+    for (sql, expected) in [
+        ("SELECT f(1) AS r", "INT64"),
+        ("SELECT f('x') AS r", "STRING"),
+        ("SELECT f([1, 2]) AS r", "ARRAY<INT64>"),
+        ("SELECT f(1.5) AS r", "DOUBLE"),
+    ] {
+        assert_eq!(
+            template_result(identity(), sql).unwrap(),
+            [expected],
+            "{sql}"
+        );
+    }
+}
+
+#[test]
+fn array_template_binds_the_element_type() {
+    let first = FunctionDef::scalar("f", [ArgumentType::ArrayAny(1)], ArgumentType::Any(1));
+    assert_eq!(
+        template_result(first.clone(), "SELECT f(['a']) AS r").unwrap(),
+        ["STRING"]
+    );
+    assert!(
+        template_result(first, "SELECT f(1) AS r").is_err(),
+        "a non-array argument must not match ARRAY<T>",
+    );
+
+    let wrap = FunctionDef::scalar("f", [ArgumentType::Any(1)], ArgumentType::ArrayAny(1));
+    assert_eq!(
+        template_result(wrap, "SELECT f('a') AS r").unwrap(),
+        ["ARRAY<STRING>"]
+    );
+}
+
+#[test]
+fn shared_template_index_must_bind_one_type() {
+    let pair = FunctionDef::scalar(
+        "f",
+        [ArgumentType::Any(1), ArgumentType::Any(1)],
+        ArgumentType::Any(1),
+    );
+    assert_eq!(
+        template_result(pair.clone(), "SELECT f(1, 2) AS r").unwrap(),
+        ["INT64"]
+    );
+    // Numeric arguments unify to their common supertype; NULL adopts the other's type.
+    assert_eq!(
+        template_result(pair.clone(), "SELECT f(1, 2.5) AS r").unwrap(),
+        ["DOUBLE"]
+    );
+    assert_eq!(
+        template_result(pair.clone(), "SELECT f(NULL, 2) AS r").unwrap(),
+        ["INT64"]
+    );
+    let err = template_result(pair, "SELECT f(1, 'a') AS r").unwrap_err();
+    assert!(
+        err.to_string().contains("common supertype"),
+        "unexpected error: {err}",
+    );
+
+    // Distinct indexes bind independently.
+    let independent = FunctionDef::scalar(
+        "f",
+        [ArgumentType::Any(1), ArgumentType::Any(2)],
+        ArgumentType::Any(2),
+    );
+    assert_eq!(
+        template_result(independent, "SELECT f(1, 'a') AS r").unwrap(),
+        ["STRING"]
+    );
+}
+
+#[test]
+fn fixed_and_template_arguments_mix() {
+    let nth = FunctionDef::scalar(
+        "f",
+        [ArgumentType::ArrayAny(1), ColumnType::Int64.into()],
+        ArgumentType::Any(1),
+    );
+    assert_eq!(
+        template_result(nth.clone(), "SELECT f(['a'], 0) AS r").unwrap(),
+        ["STRING"]
+    );
+    assert!(template_result(nth, "SELECT f(['a'], 'x') AS r").is_err());
+}
+
+#[test]
+fn template_return_type_must_appear_in_the_arguments() {
+    let unbound = FunctionDef::scalar("f", [ColumnType::Int64], ArgumentType::Any(1));
+    let err = template_result(unbound, "SELECT f(1) AS r").unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("must match an argument type template"),
+        "unexpected error: {err}",
+    );
+}
+
+#[test]
+fn kind_templates_accept_only_their_kind() {
+    let st = FunctionDef::scalar("f", [ArgumentType::StructAny], ColumnType::Int64);
+    assert_eq!(
+        template_result(st.clone(), "SELECT f(STRUCT(1 AS a)) AS r").unwrap(),
+        ["INT64"]
+    );
+    assert!(template_result(st, "SELECT f(1) AS r").is_err());
+
+    let arbitrary = FunctionDef::scalar("f", [ArgumentType::Arbitrary], ColumnType::Int64);
+    assert_eq!(
+        template_result(arbitrary, "SELECT f('x') AS r").unwrap(),
+        ["INT64"]
+    );
+
+    let range = FunctionDef::scalar("f", [ArgumentType::RangeAny], ArgumentType::Any(1));
+    assert_eq!(
+        template_result(
+            range,
+            "SELECT f(RANGE<DATE> '[2020-01-01, 2021-01-01)') AS r"
+        )
+        .unwrap(),
+        ["DATE"]
+    );
+}
+
+#[test]
+fn higher_template_indexes_work() {
+    let f = FunctionDef::scalar(
+        "f",
+        [ArgumentType::Any(5), ArgumentType::ArrayAny(5)],
+        ArgumentType::Any(5),
+    );
+    assert_eq!(
+        template_result(f, "SELECT f('a', ['b']) AS r").unwrap(),
+        ["STRING"]
+    );
+}
+
+#[test]
+fn out_of_range_template_index_is_rejected() {
+    for n in [0, 6] {
+        let f = FunctionDef::scalar("f", [ArgumentType::Any(n)], ColumnType::Int64);
+        assert!(
+            matches!(
+                template_result(f, "SELECT 1"),
+                Err(googlesql::Error::Protocol(_))
+            ),
+            "Any({n}) must be rejected",
+        );
+    }
+}
+
+#[test]
+fn template_overloads_coexist_with_fixed_ones() {
+    let mut module = Module::new().unwrap();
+    let catalog = Catalog {
+        functions: vec![
+            FunctionDef::new("f")
+                .with_signature(SignatureDef::new([ColumnType::Int64], ColumnType::String))
+                .with_signature(SignatureDef::new(
+                    [ArgumentType::ArrayAny(1)],
+                    ArgumentType::Any(1),
+                )),
+        ],
+        ..Catalog::default()
+    };
+    let columns = module
+        .analyze_output_columns_in("SELECT f(1) AS a, f([TRUE]) AS b", &catalog)
+        .unwrap();
+    assert_eq!(columns[0].type_name(), "STRING");
+    assert_eq!(columns[1].type_name(), "BOOL");
 }

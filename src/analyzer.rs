@@ -133,6 +133,8 @@ const FIELD_ENUM_VALUE_NUMBER: u32 = 2;
 
 const SVC_FUNCTION_ARGUMENT_TYPE: i32 = 638;
 const MID_NEW_FUNCTION_ARGUMENT_TYPE: i32 = 2;
+/// `NewFunctionArgumentType4`: a templated (kind-only) argument type.
+const MID_NEW_FUNCTION_ARGUMENT_TYPE_KIND: i32 = 3;
 const MID_NEW_FUNCTION_ARGUMENT_TYPE_ANY_RELATION: i32 = 9;
 const MID_NEW_FUNCTION_ARGUMENT_TYPE_RELATION_WITH_SCHEMA: i32 = 13;
 const MID_FREE_FUNCTION_ARGUMENT_TYPE: i32 = 52;
@@ -355,28 +357,112 @@ pub struct TableDef {
     pub columns: Vec<ColumnDef>,
 }
 
+/// The type of one argument (or the return value) of a [`SignatureDef`]: either
+/// a concrete [`ColumnType`] or a template that the analyzer binds per call.
+///
+/// A [`ColumnType`] converts into [`ArgumentType::Fixed`] via `From`, so
+/// signatures with only concrete types read as before. Templates sharing an
+/// index (`Any(1)` twice) must bind to the same type in a call, and a template
+/// return type is resolved from the arguments it shares an index with.
+///
+/// Marked `#[non_exhaustive]` so further template kinds can be added without a
+/// breaking change.
+///
+/// ```
+/// use googlesql::{ArgumentType, ColumnType, FunctionDef};
+///
+/// // my_identity(ANY TYPE) -> ANY TYPE: the result follows the argument.
+/// let identity = FunctionDef::scalar("my_identity", [ArgumentType::Any(1)], ArgumentType::Any(1));
+/// // my_first(ARRAY<T>) -> T
+/// let first = FunctionDef::scalar("my_first", [ArgumentType::ArrayAny(1)], ArgumentType::Any(1));
+/// // Fixed and template arguments mix freely.
+/// let mixed = FunctionDef::scalar(
+///     "my_nth",
+///     [ArgumentType::ArrayAny(1), ColumnType::Int64.into()],
+///     ArgumentType::Any(1),
+/// );
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ArgumentType {
+    /// A concrete type the argument must be (coercible to).
+    Fixed(ColumnType),
+    /// `ANY TYPE` template `T<n>` (`n` in `1..=5`): any type, bound per call.
+    Any(u8),
+    /// `ARRAY<T<n>>` template (`n` in `1..=5`): an array whose element type is `T<n>`.
+    ArrayAny(u8),
+    /// Any PROTO type.
+    ProtoAny,
+    /// Any STRUCT type.
+    StructAny,
+    /// Any ENUM type.
+    EnumAny,
+    /// Any type, with no relation to other arguments (`ANY TYPE` that never binds).
+    Arbitrary,
+    /// `RANGE<T1>` template: a range whose element type is `T1`.
+    RangeAny,
+}
+
+impl From<ColumnType> for ArgumentType {
+    fn from(ty: ColumnType) -> Self {
+        Self::Fixed(ty)
+    }
+}
+
+impl ArgumentType {
+    /// The `SignatureArgumentKind` enum value for a template, or `None` for a
+    /// [`Fixed`](Self::Fixed) type (which is registered by its type handle).
+    fn template_kind(&self) -> Result<Option<i32>, Error> {
+        // `SignatureArgumentKind` values; templates 3..=5 skip over unrelated kinds.
+        const ANY: [i32; 5] = [2, 3, 24, 26, 28];
+        const ARRAY_ANY: [i32; 5] = [4, 5, 25, 27, 29];
+        let pick = |kinds: &[i32; 5], n: u8, what: &str| {
+            usize::from(n)
+                .checked_sub(1)
+                .and_then(|i| kinds.get(i).copied())
+                .map(Some)
+                .ok_or_else(|| {
+                    Error::Protocol(format!("{what} template index must be 1..=5, got {n}"))
+                })
+        };
+        match self {
+            Self::Fixed(_) => Ok(None),
+            Self::Any(n) => pick(&ANY, *n, "Any"),
+            Self::ArrayAny(n) => pick(&ARRAY_ANY, *n, "ArrayAny"),
+            Self::ProtoAny => Ok(Some(6)),
+            Self::StructAny => Ok(Some(7)),
+            Self::EnumAny => Ok(Some(8)),
+            Self::Arbitrary => Ok(Some(9)),
+            Self::RangeAny => Ok(Some(19)),
+        }
+    }
+}
+
 /// One call signature of a [`FunctionDef`]: the argument types a call is checked
 /// against and the type it then returns.
 ///
-/// Marked `#[non_exhaustive]` so later slices (template arguments, signature
-/// options) can add fields without breaking callers; build it with
-/// [`SignatureDef::new`].
+/// Marked `#[non_exhaustive]` so later slices (signature options) can add
+/// fields without breaking callers; build it with [`SignatureDef::new`].
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct SignatureDef {
     /// The argument types, in order; each call argument is checked against these.
-    pub arguments: Vec<ColumnType>,
+    pub arguments: Vec<ArgumentType>,
     /// The type a call matching this signature returns.
-    pub return_type: ColumnType,
+    pub return_type: ArgumentType,
 }
 
 impl SignatureDef {
     /// A signature taking `arguments` (all required) and returning `return_type`.
+    /// Each type may be a [`ColumnType`] or an [`ArgumentType`] template.
     #[must_use]
-    pub fn new(arguments: impl Into<Vec<ColumnType>>, return_type: ColumnType) -> Self {
+    pub fn new<A: Into<ArgumentType>>(
+        arguments: impl IntoIterator<Item = A>,
+        return_type: impl Into<ArgumentType>,
+    ) -> Self {
         Self {
-            arguments: arguments.into(),
-            return_type,
+            arguments: arguments.into_iter().map(Into::into).collect(),
+            return_type: return_type.into(),
         }
     }
 }
@@ -434,20 +520,20 @@ impl FunctionDef {
 
     /// A scalar function with the single signature `arguments -> return_type`.
     #[must_use]
-    pub fn scalar(
+    pub fn scalar<A: Into<ArgumentType>>(
         name: impl Into<String>,
-        arguments: impl Into<Vec<ColumnType>>,
-        return_type: ColumnType,
+        arguments: impl IntoIterator<Item = A>,
+        return_type: impl Into<ArgumentType>,
     ) -> Self {
         Self::new(name).with_signature(SignatureDef::new(arguments, return_type))
     }
 
     /// An aggregate function with the single signature `arguments -> return_type`.
     #[must_use]
-    pub fn aggregate(
+    pub fn aggregate<A: Into<ArgumentType>>(
         name: impl Into<String>,
-        arguments: impl Into<Vec<ColumnType>>,
-        return_type: ColumnType,
+        arguments: impl IntoIterator<Item = A>,
+        return_type: impl Into<ArgumentType>,
     ) -> Self {
         Self::scalar(name, arguments, return_type).with_kind(FunctionKind::Aggregate)
     }
@@ -2390,8 +2476,7 @@ impl Module {
         }
         let mut signature_ptrs = Vec::with_capacity(function.signatures.len());
         for signature in &function.signatures {
-            let result_type = self.build_column_type(type_factory, &signature.return_type)?;
-            let result_arg = self.new_function_argument_type(result_type)?;
+            let result_arg = self.build_argument_type(type_factory, &signature.return_type)?;
             let argument_ptrs =
                 self.build_argument_types(type_factory, &signature.arguments, handles)?;
             let handle = self.new_function_signature(result_arg.ptr(), &argument_ptrs)?;
@@ -2404,6 +2489,38 @@ impl Module {
         self.register_function(catalog, handle.ptr())?;
         handles.push(handle);
         Ok(())
+    }
+
+    /// Builds a required-once `FunctionArgumentType` for `argument`: a fixed type
+    /// by its type handle, a template by its `SignatureArgumentKind`.
+    fn build_argument_type(
+        &mut self,
+        type_factory: u64,
+        argument: &ArgumentType,
+    ) -> Result<Handle, Error> {
+        if let ArgumentType::Fixed(ty) = argument {
+            let type_handle = self.build_column_type(type_factory, ty)?;
+            return self.new_function_argument_type(type_handle);
+        }
+        let kind = argument.template_kind()?.ok_or_else(|| {
+            Error::Protocol("template argument type has no signature kind".to_owned())
+        })?;
+        self.new_template_argument_type(kind)
+    }
+
+    /// Builds a required-once templated `FunctionArgumentType` of `kind`
+    /// (`NewFunctionArgumentType4`: kind, then occurrences).
+    fn new_template_argument_type(&mut self, kind: i32) -> Result<Handle, Error> {
+        let mut req = Vec::new();
+        pb::append_int32(&mut req, 1, kind);
+        pb::append_int32(&mut req, 2, ARGUMENT_REQUIRED_OCCURRENCES);
+        self.acquire_handle(
+            SVC_FUNCTION_ARGUMENT_TYPE,
+            MID_NEW_FUNCTION_ARGUMENT_TYPE_KIND,
+            &req,
+            SVC_FUNCTION_ARGUMENT_TYPE,
+            MID_FREE_FUNCTION_ARGUMENT_TYPE,
+        )
     }
 
     /// Wraps a type handle in a required-once `FunctionArgumentType`.
@@ -2428,13 +2545,12 @@ impl Module {
     fn build_argument_types(
         &mut self,
         type_factory: u64,
-        arguments: &[ColumnType],
+        arguments: &[ArgumentType],
         handles: &mut Vec<Handle>,
     ) -> Result<Vec<u64>, Error> {
         let mut argument_ptrs = Vec::with_capacity(arguments.len());
         for argument in arguments {
-            let argument_type = self.build_column_type(type_factory, argument)?;
-            let argument_arg = self.new_function_argument_type(argument_type)?;
+            let argument_arg = self.build_argument_type(type_factory, argument)?;
             argument_ptrs.push(argument_arg.ptr());
             handles.push(argument_arg);
         }
@@ -2523,8 +2639,13 @@ impl Module {
         let result_type = self.build_column_type(type_factory, &ColumnType::Int64)?;
         let result_arg = self.new_function_argument_type(result_type)?;
 
-        let argument_ptrs =
-            self.build_argument_types(type_factory, &procedure.arguments, handles)?;
+        let arguments: Vec<ArgumentType> = procedure
+            .arguments
+            .iter()
+            .cloned()
+            .map(ArgumentType::Fixed)
+            .collect();
+        let argument_ptrs = self.build_argument_types(type_factory, &arguments, handles)?;
 
         let signature = self.new_function_signature(result_arg.ptr(), &argument_ptrs)?;
         let handle = self.new_procedure(&procedure.name, signature.ptr())?;
