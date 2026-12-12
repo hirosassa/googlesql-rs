@@ -11,9 +11,9 @@
 use googlesql::{
     Catalog, ColumnDef, ColumnType, ConstantDef, ConstantValue, EnumDef, EnumValue, Error,
     ErrorMessageMode, FunctionDef, FunctionKind, GraphEdgeTableDef, GraphLabelDef,
-    GraphNodeReferenceDef, GraphNodeTableDef, GraphPropertyDef, LanguageFeature, Module,
-    NameResolutionMode, NamedCatalog, NamedType, ProcedureDef, ProductMode, PropertyGraphDef,
-    QueryParameter, StatementKind, StructField, TableDef, TvfArgument, TvfDef,
+    GraphNodeReferenceDef, GraphNodeTableDef, GraphPropertyDef, LanguageFeature, LanguageVersion,
+    Module, NameResolutionMode, NamedCatalog, NamedType, ProcedureDef, ProductMode,
+    PropertyGraphDef, QueryParameter, StatementKind, StructField, TableDef, TvfArgument, TvfDef,
 };
 
 #[test]
@@ -2478,4 +2478,140 @@ fn enable_all_supersedes_earlier_per_keyword_calls() {
     module.enable_all_reservable_keywords(false);
 
     module.analyze_statement(RESERVABLE_SQL).unwrap();
+}
+
+// Probes whose acceptance differs across language versions, measured against
+// the guest: pipe syntax is only in the default maximum set, `PIVOT` arrived in
+// 1.3, and `ARRAY_AGG(... LIMIT)` in 1.1.
+const PIPE_SQL: &str = "FROM (SELECT 1 AS a) |> SELECT a";
+const PIVOT_SQL: &str = "SELECT * FROM (SELECT 1 AS a) PIVOT(SUM(a) FOR a IN (1))";
+const ARRAY_AGG_LIMIT_SQL: &str = "SELECT ARRAY_AGG(x LIMIT 1) FROM UNNEST([1, 2]) x";
+const NUMERIC_SQL: &str = "SELECT CAST(1 AS NUMERIC)";
+
+fn accepts(module: &mut Module, sql: &str) -> bool {
+    module.analyze_statement(sql).is_ok()
+}
+
+#[test]
+fn language_version_is_unset_by_default() {
+    let mut module = Module::new().unwrap();
+
+    assert!(accepts(&mut module, PIPE_SQL));
+    assert!(accepts(&mut module, NUMERIC_SQL));
+}
+
+#[test]
+fn current_version_drops_features_outside_the_release() {
+    let mut module = Module::new().unwrap();
+    module.set_language_version(LanguageVersion::Current);
+
+    assert!(!accepts(&mut module, PIPE_SQL));
+    assert!(!accepts(&mut module, NUMERIC_SQL));
+    assert!(accepts(&mut module, PIVOT_SQL));
+    assert!(accepts(&mut module, "SELECT 1"));
+}
+
+#[test]
+fn older_versions_accept_less_syntax() {
+    let expected = [
+        (LanguageVersion::V1_0, false, false),
+        (LanguageVersion::V1_1, true, false),
+        (LanguageVersion::V1_2, true, false),
+        (LanguageVersion::V1_3, true, true),
+        (LanguageVersion::V1_4, true, true),
+    ];
+    for (version, array_agg_limit, pivot) in expected {
+        let mut module = Module::new().unwrap();
+        module.set_language_version(version);
+
+        assert_eq!(
+            accepts(&mut module, ARRAY_AGG_LIMIT_SQL),
+            array_agg_limit,
+            "{version:?}"
+        );
+        assert_eq!(accepts(&mut module, PIVOT_SQL), pivot, "{version:?}");
+    }
+}
+
+#[test]
+fn language_version_applies_to_parse_as_well_as_analysis() {
+    let mut module = Module::new().unwrap();
+    module.parse_statement(PIPE_SQL).unwrap();
+
+    module.set_language_version(LanguageVersion::Current);
+
+    assert!(module.parse_statement(PIPE_SQL).is_err());
+}
+
+#[test]
+fn language_version_can_be_changed_after_use() {
+    let mut module = Module::new().unwrap();
+    module.set_language_version(LanguageVersion::V1_0);
+    assert!(!accepts(&mut module, PIVOT_SQL));
+
+    module.set_language_version(LanguageVersion::V1_3);
+
+    assert!(accepts(&mut module, PIVOT_SQL));
+}
+
+#[test]
+fn disabling_features_keeps_the_version_restriction() {
+    // Subtracting from the version's set must not fall back to the maximum set.
+    let mut module = Module::new().unwrap();
+    module.set_language_version(LanguageVersion::V1_3);
+    module.disable_language_features(&[LanguageFeature::AnalyticFunctions]);
+
+    assert!(accepts(&mut module, PIVOT_SQL));
+    assert!(!accepts(&mut module, NUMERIC_SQL));
+}
+
+#[test]
+fn disabling_features_works_whichever_call_comes_first() {
+    let mut module = Module::new().unwrap();
+    module.disable_language_features(&[LanguageFeature::AnalyticFunctions]);
+    module.set_language_version(LanguageVersion::V1_3);
+
+    assert!(accepts(&mut module, PIVOT_SQL));
+    assert!(!accepts(&mut module, NUMERIC_SQL));
+}
+
+#[test]
+fn enable_only_features_override_the_version_entirely() {
+    let mut module = Module::new().unwrap();
+    module.set_language_version(LanguageVersion::V1_3);
+    module.enable_only_language_features(&[LanguageFeature::NumericType]);
+
+    // The explicit feature is on, and the version's own features are gone.
+    assert!(accepts(&mut module, NUMERIC_SQL));
+    assert!(!accepts(&mut module, PIVOT_SQL));
+}
+
+#[test]
+fn language_version_coexists_with_reservable_keywords() {
+    // Reserved keywords make every parse build a fresh handle; the version must
+    // be re-applied to each one and the keyword must stay reserved.
+    let mut module = Module::new().unwrap();
+    module.set_language_version(LanguageVersion::V1_3);
+    module.enable_reservable_keyword("GRAPH_TABLE", true);
+
+    for _ in 0..3 {
+        assert!(module.parse_statement(RESERVABLE_SQL).is_err());
+        assert!(module.parse_statement(PIPE_SQL).is_err());
+    }
+    assert!(module.analyze_statement(RESERVABLE_SQL).is_err());
+    assert!(accepts(&mut module, PIVOT_SQL));
+}
+
+#[test]
+fn language_version_coexists_with_name_resolution_mode() {
+    let mut module = Module::new().unwrap();
+    module.set_language_version(LanguageVersion::Current);
+    module.set_name_resolution_mode(NameResolutionMode::Strict);
+
+    assert!(
+        module
+            .analyze_output_columns(AMBIGUOUS_NAME_SQL, &name_resolution_tables())
+            .is_err()
+    );
+    assert!(!accepts(&mut module, PIPE_SQL));
 }

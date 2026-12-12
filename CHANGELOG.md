@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Module::set_language_version()` and the `#[non_exhaustive]` `LanguageVersion`
+  enum (`Current`, `V1_0` ... `V1_4`): restricts the language to the features of a
+  released version (exactly that set on, everything else off). The version is
+  applied before the feature settings, so `disable_language_features()` subtracts
+  from it and `enable_only_language_features()` replaces it. Unset by default,
+  which keeps the maximum feature set.
 - `AstNode::subquery_modifier()` and the `#[non_exhaustive]` `SubqueryModifier`
   enum (`Scalar`, `Array`, `Exists`, `Value`): distinguishes `ARRAY(SELECT ...)`,
   `EXISTS(SELECT ...)` and a plain scalar `(SELECT ...)` on `ASTExpressionSubquery`

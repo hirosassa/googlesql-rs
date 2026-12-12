@@ -1054,6 +1054,42 @@ impl ProductMode {
     }
 }
 
+/// A released `GoogleSQL` language version, set via [`Module::set_language_version`].
+///
+/// A version names the set of [`LanguageFeature`]s that shipped in it; selecting
+/// one turns on exactly that set and every other feature off. Without a call the
+/// [`Module`] keeps its default, the maximum feature set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LanguageVersion {
+    /// `VERSION_CURRENT`: the features of the current released version.
+    Current,
+    /// `VERSION_1_0`.
+    V1_0,
+    /// `VERSION_1_1`.
+    V1_1,
+    /// `VERSION_1_2`.
+    V1_2,
+    /// `VERSION_1_3`.
+    V1_3,
+    /// `VERSION_1_4`.
+    V1_4,
+}
+
+impl LanguageVersion {
+    /// The `GoogleSQL` `LanguageVersion` wire value.
+    const fn raw(self) -> i32 {
+        match self {
+            Self::Current => 2,
+            Self::V1_0 => 10001,
+            Self::V1_1 => 11001,
+            Self::V1_2 => 12001,
+            Self::V1_3 => 13001,
+            Self::V1_4 => 14001,
+        }
+    }
+}
+
 /// How `GoogleSQL` resolves names that could refer to both a column and a range
 /// variable (table alias), set via [`Module::set_name_resolution_mode`].
 ///
@@ -1142,6 +1178,20 @@ impl Module {
     /// type names it returns.
     pub const fn set_product_mode(&mut self, mode: ProductMode) {
         self.set_product_mode_raw(mode.raw());
+    }
+
+    /// Restricts the language to the features of a released version.
+    ///
+    /// Selecting a version turns on exactly the features that shipped in it, and
+    /// every other feature off. Explicit feature settings still win:
+    /// [`disable_language_features`](Self::disable_language_features) subtracts
+    /// from the version's set, and
+    /// [`enable_only_language_features`](Self::enable_only_language_features)
+    /// replaces it entirely. Without a call the maximum feature set is kept. The
+    /// version applies to every subsequent parse and analysis on this [`Module`]
+    /// and cannot be unset.
+    pub const fn set_language_version(&mut self, version: LanguageVersion) {
+        self.set_language_version_raw(version.raw());
     }
 
     /// Selects how names that are ambiguous between a column and a range variable
