@@ -14,6 +14,9 @@
 //! analysis, and let a caller-supplied closure read the `AnalyzerOutput` before
 //! the handles are torn down (see [`Module::run_analysis`]).
 
+use std::collections::HashSet;
+
+use crate::builtin_function_names::is_builtin_function_name;
 use crate::error::{Error, check_error};
 use crate::pb;
 use crate::resolved::{OutputColumn, ResolvedNode, TableRef};
@@ -475,6 +478,17 @@ impl SignatureDef {
 /// function may carry several [`SignatureDef`]s (overloads); the analyzer picks
 /// the one matching the call's argument types, so the return type can differ per
 /// call.
+///
+/// # Names
+///
+/// Function names compare case-insensitively. A name must not be a `GoogleSQL`
+/// builtin function name (`first`, `abs`, `count`, `if`, ...; including internal
+/// `$`-prefixed ones) and must be unique within its [`Catalog`]: the guest aborts
+/// on either collision, so analysis fails up front with [`Error::Protocol`]
+/// instead. The builtin check applies to the top-level catalog only; a
+/// [`NamedCatalog`] receives no builtins, so it may reuse a builtin name. The
+/// list is fixed regardless of [`Module::set_language_version`], so a name only
+/// reserved by a newer language version is rejected under older versions too.
 ///
 /// Marked `#[non_exhaustive]` so new options can be added without breaking
 /// callers; build it with [`FunctionDef::new`] and the `with_*` methods, or with
@@ -949,7 +963,8 @@ pub struct GraphPropertyDef {
 pub struct Catalog {
     /// User-defined tables.
     pub tables: Vec<TableDef>,
-    /// User-defined functions.
+    /// User-defined functions. Names must be unique (case-insensitively) and,
+    /// at the top level, must not be builtin function names; see [`FunctionDef`].
     pub functions: Vec<FunctionDef>,
     /// User-defined named constants.
     pub constants: Vec<ConstantDef>,
@@ -997,6 +1012,41 @@ pub struct Catalog {
     /// `CHECK` constraint, or computed default. Like [`parameters`](Self::parameters),
     /// they are an analysis-wide setting honored only on the top-level catalog.
     pub expression_columns: Vec<ColumnDef>,
+}
+
+/// Rejects the catalog function names that would abort the guest: a name
+/// registered twice in one catalog, and (at the root, which receives the
+/// builtins) a builtin function name. Names compare case-insensitively, as in
+/// `GoogleSQL`. Sub-catalogs hold no builtins, so only duplicates matter there.
+///
+/// The guest's duplicate-name check aborts rather than returning a status, which
+/// poisons the instance for good, so this has to run before registration.
+fn check_function_names(
+    functions: &[FunctionDef],
+    catalogs: &[NamedCatalog],
+    is_root: bool,
+) -> Result<(), Error> {
+    let mut seen = HashSet::with_capacity(functions.len());
+    for function in functions {
+        if is_root && is_builtin_function_name(&function.name) {
+            return Err(Error::Protocol(format!(
+                "function `{}` collides with a builtin function name; \
+                 builtin names cannot be redefined",
+                function.name
+            )));
+        }
+        if !seen.insert(function.name.to_ascii_lowercase()) {
+            return Err(Error::Protocol(format!(
+                "function `{}` is registered more than once in the same catalog \
+                 (names are case-insensitive)",
+                function.name
+            )));
+        }
+    }
+    for sub in catalogs {
+        check_function_names(&sub.catalog.functions, &sub.catalog.catalogs, false)?;
+    }
+    Ok(())
 }
 
 /// A named nested catalog: a namespace whose declarations resolve only under
@@ -2095,6 +2145,8 @@ impl Module {
         contents: CatalogContents,
         terminal: impl FnOnce(&mut Self, &str, AnalyzerCall, u64, u64) -> Result<R, Error>,
     ) -> Result<R, Error> {
+        // Before any guest call: a rejected name must not leave a half-built catalog.
+        check_function_names(contents.functions, contents.catalogs, true)?;
         let mut catalog_req = Vec::new();
         pb::append_string(&mut catalog_req, 1, "");
         pb::append_handle(&mut catalog_req, 2, type_factory);

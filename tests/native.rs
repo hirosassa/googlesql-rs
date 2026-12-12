@@ -289,3 +289,11 @@ fn template_function_resolution_matches_wasmtime() {
         );
     }
 }
+
+/// A catalog function whose name collides with a builtin, or with another
+/// function in the same catalog, is an `Error` rather than a guest abort, and
+/// does not poison the instance.
+#[test]
+fn colliding_function_names_are_errors_and_do_not_poison() {
+    common::assert_colliding_function_names_are_errors(Module::new_native);
+}

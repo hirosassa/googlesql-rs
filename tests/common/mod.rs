@@ -6,7 +6,7 @@
     reason = "test code: a failed setup step should surface as a panic"
 )]
 
-use googlesql::{Error, Module};
+use googlesql::{Catalog, ColumnType, Error, FunctionDef, Module, NamedCatalog};
 
 /// Stack of the analysis thread, in KiB: 512 MiB unless `GOOGLESQL_TEST_STACK_KB`
 /// overrides it.
@@ -84,4 +84,78 @@ pub fn assert_deep_sql_is_an_error(new: fn() -> Result<Module, Error>) {
         let result = analyze_on_sized_stack(new, sql);
         assert_eq!(result.ok(), Some(1), "SQL within the limit must analyze");
     }
+}
+
+fn function_catalog(names: &[&str]) -> Catalog {
+    Catalog {
+        functions: names
+            .iter()
+            .map(|name| FunctionDef::scalar(*name, [ColumnType::Int64], ColumnType::Int64))
+            .collect(),
+        ..Catalog::default()
+    }
+}
+
+/// Asserts that catalog function names which would abort the guest (a builtin
+/// name, or a name registered twice, both compared case-insensitively) come back
+/// as an ordinary `Error::Protocol` naming the culprit, and that the same
+/// `Module` stays usable afterwards: a poisoned instance would fail every later
+/// call with `Error::Wasm`.
+pub fn assert_colliding_function_names_are_errors(new: fn() -> Result<Module, Error>) {
+    let mut module = new().expect("construct the module");
+
+    let collisions: [(&[&str], &str); 8] = [
+        (&["first"], "first"),
+        (&["FIRST"], "FIRST"),
+        (&["abs"], "abs"),
+        (&["if"], "if"),
+        // Internal builtins are reserved too, even though SQL cannot spell them.
+        (&["$add"], "$add"),
+        // Registered by the guest but hidden from name lookup.
+        (&["array_distinct"], "array_distinct"),
+        (&["ident", "ident"], "ident"),
+        (&["ident", "IDENT"], "IDENT"),
+    ];
+    for (names, culprit) in collisions {
+        let result = module.analyze_statement_in("SELECT 1", &function_catalog(names));
+        assert!(
+            matches!(&result, Err(Error::Protocol(message)) if message.contains(culprit)),
+            "{names:?} must be rejected with an Error::Protocol naming `{culprit}`, got {result:?}"
+        );
+        assert!(
+            module.analyze_statement("SELECT 1").is_ok(),
+            "the module must survive {names:?}"
+        );
+    }
+
+    // Names near a builtin (or a distinct pair) still register and resolve.
+    module
+        .analyze_statement_in(
+            "SELECT first_(1), abs_(1)",
+            &function_catalog(&["first_", "abs_"]),
+        )
+        .expect("non-colliding names register");
+
+    // A sub-catalog receives no builtins, so a builtin name is fine there, but a
+    // duplicate within it is still rejected.
+    let nested = |names: &[&str]| Catalog {
+        catalogs: vec![NamedCatalog {
+            name: "ds".into(),
+            catalog: function_catalog(names),
+        }],
+        ..Catalog::default()
+    };
+    module
+        .analyze_statement_in("SELECT ds.first(1)", &nested(&["first"]))
+        .expect("a builtin name is allowed inside a sub-catalog");
+    assert!(
+        matches!(
+            module.analyze_statement_in("SELECT 1", &nested(&["f", "f"])),
+            Err(Error::Protocol(_))
+        ),
+        "a duplicate inside a sub-catalog must be rejected"
+    );
+    module
+        .analyze_statement("SELECT 1")
+        .expect("the module must survive the sub-catalog duplicate");
 }
