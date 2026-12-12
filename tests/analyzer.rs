@@ -2863,3 +2863,11 @@ fn template_overloads_coexist_with_fixed_ones() {
 fn colliding_function_names_are_errors_and_do_not_poison() {
     common::assert_colliding_function_names_are_errors(Module::new);
 }
+
+/// A catalog entry registered twice in one namespace (tables, constants, TVFs,
+/// procedures, connections, types, enums, property graphs, sub-catalogs, graph
+/// labels) is an `Error` rather than a guest abort, and does not poison the instance.
+#[test]
+fn colliding_catalog_names_are_errors_and_do_not_poison() {
+    common::assert_colliding_catalog_names_are_errors(Module::new);
+}

@@ -14,8 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in one catalog no longer traps the guest and poisons the `Module` (#217).
   Analysis now fails up front with `Error::Protocol` naming the function, and the
   `Module` stays usable. The builtin check covers the top-level catalog only (a
-  `NamedCatalog` has no builtins). Duplicate tables and constants still trap
-  (tracked in #219).
+  `NamedCatalog` has no builtins).
+- Duplicate catalog entries no longer trap the guest and poison the `Module`
+  (#219). Registering a name twice (case-insensitively) in one namespace of one
+  catalog or sub-catalog, namely tables, constants, table functions, procedures,
+  connections, named types, enums, property graphs or sub-catalogs, now fails up
+  front with `Error::Protocol` naming the entry. Two namespaces are shared (a table
+  and a property graph cannot have the same name, nor can a named type and an
+  enum), and a graph label cannot repeat anywhere in one property graph. Names may
+  still repeat across other namespaces and across sub-catalogs, and unlike
+  functions none of these collide with builtin names. See `Catalog`.
 
 ### Added
 
