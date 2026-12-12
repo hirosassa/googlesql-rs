@@ -92,7 +92,7 @@ pub use analyzer::{
     GraphPropertyDef, LanguageFeature, NamedCatalog, NamedType, ProcedureDef, ProductMode,
     PropertyGraphDef, QueryParameter, StatementKind, StructField, TableDef, TvfArgument, TvfDef,
 };
-pub use ast::{AstNode, BinaryOp, BinaryOperator, Literal, UnaryOp};
+pub use ast::{AstNode, BinaryOp, BinaryOperator, Literal, SubqueryModifier, UnaryOp};
 pub use error::{Error, ErrorLocation, SqlError, SqlErrorKind};
 pub use parser::{ParsedExpression, ParsedScript, ParsedStatement, ParsedStatements, ParsedType};
 pub use resolved::{

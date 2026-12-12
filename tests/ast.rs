@@ -253,3 +253,58 @@ fn every_unary_operator_token_maps_to_its_variant() {
         assert_eq!(parsed.root().unary_operator(), Some(op), "{expr}");
     }
 }
+
+#[test]
+fn expression_subquery_node_exposes_its_modifier() {
+    use googlesql::SubqueryModifier;
+    let mut module = Module::new().unwrap();
+
+    let cases = [
+        ("(SELECT 1)", SubqueryModifier::Scalar),
+        ("ARRAY(SELECT 1)", SubqueryModifier::Array),
+        ("EXISTS(SELECT 1)", SubqueryModifier::Exists),
+        // ORDER BY inside ARRAY is the case downstream validators care about.
+        ("ARRAY(SELECT 1 ORDER BY 1)", SubqueryModifier::Array),
+    ];
+    for (expr, modifier) in cases {
+        let parsed = module.parse_expression(expr).unwrap();
+        assert_eq!(parsed.root().kind(), "ASTExpressionSubquery", "{expr}");
+        assert_eq!(parsed.root().subquery_modifier(), Some(modifier), "{expr}");
+    }
+
+    // Non-subquery nodes (including the inner query) carry no modifier.
+    let parsed = module.parse_expression("a + b").unwrap();
+    assert_eq!(parsed.root().subquery_modifier(), None);
+    let parsed = module.parse_expression("ARRAY(SELECT 1)").unwrap();
+    assert!(
+        parsed
+            .root()
+            .children()
+            .iter()
+            .all(|c| c.subquery_modifier().is_none()),
+        "the inner query is not an expression subquery"
+    );
+}
+
+#[test]
+fn nested_expression_subqueries_each_report_their_modifier() {
+    use googlesql::SubqueryModifier;
+    let mut module = Module::new().unwrap();
+    let parsed = module
+        .parse_statement("SELECT ARRAY(SELECT (SELECT 1)) FROM t WHERE EXISTS(SELECT 1 FROM u)")
+        .unwrap();
+    let mut subqueries = Vec::new();
+    collect_kind(parsed.root(), "ASTExpressionSubquery", &mut subqueries);
+    let modifiers: Vec<_> = subqueries
+        .iter()
+        .map(|n| n.subquery_modifier().unwrap())
+        .collect();
+    assert_eq!(
+        modifiers,
+        [
+            SubqueryModifier::Array,
+            SubqueryModifier::Scalar,
+            SubqueryModifier::Exists
+        ]
+    );
+}
