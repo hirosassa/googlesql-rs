@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ArgumentType` (`Fixed`, `Any(n)`, `ArrayAny(n)`, `ProtoAny`, `StructAny`,
+  `EnumAny`, `Arbitrary`, `RangeAny`; `#[non_exhaustive]`): `SignatureDef` and
+  `FunctionDef::scalar`/`aggregate` accept templated argument and return types
+  such as `ANY TYPE` and `ARRAY<T>` alongside concrete `ColumnType`s (which convert
+  via `From`, so existing calls compile unchanged). Template indexes `1..=5` bind
+  per call; a conflicting binding is an analysis error, a template return type
+  that no argument shares is an analysis error, and an index outside `1..=5` is
+  `Error::Protocol`. `SignatureDef::arguments`/`return_type` are now `ArgumentType`.
 - `SignatureDef` and multi-overload `FunctionDef`s: a catalog function may carry
   several signatures (`FunctionDef::with_signature`), and the analyzer picks the
   one matching the call's argument types, so the return type follows the

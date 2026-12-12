@@ -16,7 +16,7 @@
 )]
 
 use googlesql::{
-    Catalog, ColumnDef, ColumnType, ErrorMessageMode, FunctionDef, LanguageFeature,
+    ArgumentType, Catalog, ColumnDef, ColumnType, ErrorMessageMode, FunctionDef, LanguageFeature,
     LanguageVersion, Module, NameResolutionMode, SignatureDef, TableDef,
 };
 
@@ -225,6 +225,67 @@ fn overloaded_function_resolution_matches_wasmtime() {
             format!("{:?}", engine.analyze_output_columns_in(sql, &catalog)),
             format!("{:?}", wasmtime.analyze_output_columns_in(sql, &catalog)),
             "overload resolution differs for {sql}",
+        );
+    }
+}
+
+/// Templated argument/return types (ANY TYPE, ARRAY<T>, kind templates) resolve
+/// to the same types, and fail with the same errors, as on the wasmtime engine.
+#[test]
+fn template_function_resolution_matches_wasmtime() {
+    let catalog = Catalog {
+        functions: vec![
+            FunctionDef::scalar("ident", [ArgumentType::Any(1)], ArgumentType::Any(1)),
+            FunctionDef::scalar("head", [ArgumentType::ArrayAny(1)], ArgumentType::Any(1)),
+            FunctionDef::scalar("wrap", [ArgumentType::Any(1)], ArgumentType::ArrayAny(1)),
+            FunctionDef::scalar(
+                "pair",
+                [ArgumentType::Any(1), ArgumentType::Any(1)],
+                ArgumentType::Any(1),
+            ),
+            FunctionDef::scalar(
+                "nth",
+                [ArgumentType::ArrayAny(1), ColumnType::Int64.into()],
+                ArgumentType::Any(1),
+            ),
+            FunctionDef::scalar("unbound", [ColumnType::Int64], ArgumentType::Any(1)),
+            FunctionDef::scalar("st", [ArgumentType::StructAny], ColumnType::Int64),
+            FunctionDef::scalar("arb", [ArgumentType::Arbitrary], ColumnType::Int64),
+            FunctionDef::new("mixed")
+                .with_signature(SignatureDef::new([ColumnType::Int64], ColumnType::String))
+                .with_signature(SignatureDef::new(
+                    [ArgumentType::ArrayAny(1)],
+                    ArgumentType::Any(1),
+                )),
+        ],
+        ..Catalog::default()
+    };
+
+    for sql in [
+        "SELECT ident(1) AS r",
+        "SELECT ident('x') AS r",
+        "SELECT ident([1, 2]) AS r",
+        "SELECT head([1, 2]) AS r",
+        "SELECT head(1) AS r",
+        "SELECT wrap('a') AS r",
+        "SELECT pair(1, 2) AS r",
+        "SELECT pair(1, 2.5) AS r",
+        "SELECT pair(NULL, 2) AS r",
+        "SELECT pair(1, 'a') AS r",
+        "SELECT nth(['a'], 0) AS r",
+        "SELECT nth(['a'], 'x') AS r",
+        "SELECT unbound(1) AS r",
+        "SELECT st(STRUCT(1 AS a)) AS r",
+        "SELECT st(1) AS r",
+        "SELECT arb('x') AS r",
+        "SELECT mixed(1) AS a, mixed([TRUE]) AS b",
+    ] {
+        let mut engine = Module::new_native().expect("construct the engine under test");
+        let mut wasmtime = Module::new().expect("construct the wasmtime module");
+        assert_eq!(
+            format!("{:?}", engine.analyze_output_columns_in(sql, &catalog)),
+            format!("{:?}", wasmtime.analyze_output_columns_in(sql, &catalog)),
+            "template resolution differs for {sql}",
         );
     }
 }
