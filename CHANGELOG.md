@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Module::set_supported_statement_kinds` now documents that `SELECT` is always
   admitted once any statement-kind restriction is set, and a test pins it.
 
+### Fixed
+
+- `ArgumentOptions` with a non-default `named_kind` but no `name` is now rejected with
+  an error instead of being silently built as an ordinary argument.
+
 ### Added
 
 - `SignatureDef::with_cardinalities` and `ArgumentCardinality`: mark a signature's

@@ -636,7 +636,8 @@ impl DefaultValue {
 pub struct ArgumentOptions {
     /// The argument name.
     pub name: Option<String>,
-    /// How the argument may be passed; only meaningful with a [`name`](Self::name).
+    /// How the argument may be passed. Requires a [`name`](Self::name): a non-default
+    /// kind on an unnamed argument is rejected when the catalog is registered.
     pub named_kind: NamedArgumentKind,
     /// The value used when the call omits the argument.
     pub default: Option<DefaultValue>,
@@ -3433,6 +3434,11 @@ impl Module {
             if options.default.is_some() && cardinality != ArgumentCardinality::Optional {
                 return Err(Error::Protocol(format!(
                     "argument {index} has a default value but is not optional"
+                )));
+            }
+            if options.name.is_none() && options.named_kind != NamedArgumentKind::default() {
+                return Err(Error::Protocol(format!(
+                    "argument {index} has a named kind but no name"
                 )));
             }
             if cardinality == ArgumentCardinality::Required && options.is_empty() {

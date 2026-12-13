@@ -3300,6 +3300,33 @@ fn named_only_argument_rejects_a_positional_call() {
 }
 
 #[test]
+fn named_kind_without_a_name_is_rejected() {
+    for named_kind in [
+        NamedArgumentKind::NamedOnly,
+        NamedArgumentKind::PositionalOnly,
+    ] {
+        let mut module = Module::new().unwrap();
+        let catalog = named_catalog(
+            [ColumnType::Int64, ColumnType::Int64],
+            [ArgumentCardinality::Required, ArgumentCardinality::Required],
+            [
+                ArgumentOptions {
+                    named_kind,
+                    ..ArgumentOptions::default()
+                },
+                named("y"),
+            ],
+        );
+        assert!(
+            module
+                .analyze_statement_in("SELECT nd(1, 2)", &catalog)
+                .is_err(),
+            "{named_kind:?} without a name must be rejected, not silently dropped",
+        );
+    }
+}
+
+#[test]
 fn omitted_optional_argument_takes_its_default() {
     let mut module = Module::new().unwrap();
     let catalog = named_catalog(
