@@ -661,6 +661,35 @@ fn empty_supported_statement_kinds_allows_every_kind() {
 }
 
 #[test]
+fn restricting_statement_kinds_still_admits_select() {
+    let mut module = Module::new().unwrap();
+
+    // `Query` is deliberately absent from the allowed set.
+    module.set_supported_statement_kinds(&[StatementKind::Insert]);
+
+    let t = TableDef {
+        name: "t".to_string(),
+        columns: vec![ColumnDef {
+            name: "a".to_string(),
+            ty: ColumnType::Int64,
+        }],
+    };
+
+    let query = module.analyze_statement_with_catalog("SELECT a FROM t", std::slice::from_ref(&t));
+    assert!(
+        query.is_ok(),
+        "expected SELECT to be admitted despite the restriction, got: {query:?}"
+    );
+
+    // The restriction is still in force for other kinds.
+    let update = module.analyze_statement_with_catalog("UPDATE t SET a = 1 WHERE a = 2", &[t]);
+    assert!(
+        matches!(update, Err(Error::GoogleSql(_))),
+        "expected UPDATE to be rejected, got: {update:?}"
+    );
+}
+
+#[test]
 fn supported_statement_kinds_can_allow_multiple_kinds() {
     let mut module = Module::new().unwrap();
 

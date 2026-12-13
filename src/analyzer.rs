@@ -1878,6 +1878,12 @@ impl Module {
     /// `&[StatementKind::Query]`, for example, lets `SELECT` resolve while
     /// rejecting any DML or DDL. The restriction applies to every subsequent
     /// analysis on this [`Module`].
+    ///
+    /// Once any restriction is set, `SELECT` is always admitted, even when
+    /// [`StatementKind::Query`] is not in `kinds`: upstream `GoogleSQL` lets a
+    /// plain query through regardless of the supported set. Restricting to
+    /// `&[StatementKind::Insert]` therefore still accepts `SELECT` while rejecting
+    /// every other non-INSERT kind.
     pub fn set_supported_statement_kinds(&mut self, kinds: &[StatementKind]) {
         self.set_supported_statement_kinds_raw(kinds.iter().map(|k| k.node_kind()).collect());
     }
