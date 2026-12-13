@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- `Module::set_supported_statement_kinds` now documents that `SELECT` is always
+  admitted once any statement-kind restriction is set, and a test pins it.
+
 ## [0.5.0] - 2026-12-13
 
 ### Changed
