@@ -12,6 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Module::set_supported_statement_kinds` now documents that `SELECT` is always
   admitted once any statement-kind restriction is set, and a test pins it.
 
+### Added
+
+- `SignatureDef::with_cardinalities` and `ArgumentCardinality`: mark a signature's
+  arguments as required, optional (at most once) or repeated (zero or more times).
+  Probing #216 showed the ABI's `NewFunctionArgumentType*` constructors take only a
+  concrete occurrence *count* and `FunctionArgumentTypeOptions` has no cardinality
+  setter, so the cardinality is delivered through `Function::Deserialize` of a
+  one-argument `FunctionProto`. Optional and repeated arguments are limited to
+  template and scalar types.
+
 ## [0.5.0] - 2026-12-13
 
 ### Changed

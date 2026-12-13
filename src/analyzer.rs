@@ -156,7 +156,41 @@ const MID_FREE_FUNCTION_SIGNATURE_OPTIONS: i32 = 21;
 
 const SVC_FUNCTION: i32 = 637;
 const MID_NEW_FUNCTION: i32 = 2;
+const MID_FUNCTION_DESERIALIZE: i32 = 5;
+const MID_FUNCTION_GET_SIGNATURE: i32 = 19;
 const MID_FREE_FUNCTION: i32 = 55;
+
+const SVC_FUNCTION_PROTO: i32 = 643;
+const MID_NEW_FUNCTION_PROTO: i32 = 0;
+const MID_FREE_FUNCTION_PROTO: i32 = 57;
+
+const MID_FUNCTION_SIGNATURE_ARGUMENT: i32 = 37;
+
+/// Field numbers of the serialized `FunctionProto` tree that carries an
+/// argument's cardinality (`FunctionArgumentTypeOptionsProto.cardinality`).
+const FIELD_FUNCTION_PROTO_NAME_PATH: u32 = 1;
+const FIELD_FUNCTION_PROTO_GROUP: u32 = 2;
+const FIELD_FUNCTION_PROTO_MODE: u32 = 3;
+const FIELD_FUNCTION_PROTO_SIGNATURE: u32 = 4;
+const FIELD_SIGNATURE_PROTO_ARGUMENT: u32 = 1;
+const FIELD_SIGNATURE_PROTO_RETURN_TYPE: u32 = 2;
+const FIELD_ARGUMENT_PROTO_KIND: u32 = 1;
+const FIELD_ARGUMENT_PROTO_TYPE: u32 = 2;
+const FIELD_ARGUMENT_PROTO_OPTIONS: u32 = 3;
+const FIELD_ARGUMENT_PROTO_NUM_OCCURRENCES: u32 = 4;
+const FIELD_ARGUMENT_OPTIONS_PROTO_CARDINALITY: u32 = 1;
+const FIELD_TYPE_PROTO_KIND: u32 = 1;
+/// `SignatureArgumentKind::ARG_KIND_EXPR_FIXED` as the serialized proto enum
+/// numbers it. The proto enum is one below the ABI enum used elsewhere in this
+/// file (the ABI has a leading `__INVALID__` entry), so a template's ABI kind
+/// is shifted down by [`PROTO_KIND_OFFSET`].
+const ARG_KIND_FIXED_PROTO: i32 = 0;
+const PROTO_KIND_OFFSET: i32 = 1;
+/// `FunctionEnums::Mode::SCALAR` as the serialized proto enum numbers it (the
+/// ABI enum above is offset by one).
+const FUNCTION_PROTO_MODE_SCALAR: i32 = 1;
+/// `TypeKind::TYPE_INT64`, the placeholder return type of the carrier function.
+const TYPE_KIND_INT64: i32 = 2;
 
 const SVC_PROCEDURE: i32 = 704;
 const MID_NEW_PROCEDURE: i32 = 0;
@@ -338,6 +372,32 @@ pub struct StructField {
 }
 
 impl ColumnType {
+    /// The `TypeKind` enum value of a scalar type, or `None` for a constructed
+    /// type (e.g. [`Array`](Self::Array)).
+    const fn scalar_type_kind(&self) -> Option<i32> {
+        Some(match self {
+            Self::Int64 => 2,
+            Self::Bool => 5,
+            Self::Float64 => 7,
+            Self::String => 8,
+            Self::Bytes => 9,
+            Self::Date => 10,
+            Self::Timestamp => 19,
+            Self::Time => 20,
+            Self::Datetime => 21,
+            Self::Geography => 22,
+            Self::Numeric => 23,
+            Self::BigNumeric => 24,
+            Self::Json => 26,
+            Self::Interval => 27,
+            Self::Array(_)
+            | Self::Struct(_)
+            | Self::Range(_)
+            | Self::Map(_, _)
+            | Self::Proto(_) => return None,
+        })
+    }
+
     /// The `TypeFactory` getter method id for a scalar type, or `None` for a
     /// constructed type (e.g. [`Array`](Self::Array)) that needs a builder.
     const fn scalar_type_factory_mid(&self) -> Option<i32> {
@@ -464,6 +524,42 @@ impl ArgumentType {
     }
 }
 
+/// How many times an argument of a [`SignatureDef`] may occur in a call
+/// (`FunctionEnums::ArgumentCardinality`).
+///
+/// `GoogleSQL` only accepts an optional or repeated argument after every
+/// required one, so list the [`Required`](Self::Required) arguments first.
+///
+/// ```
+/// use googlesql::{ArgumentCardinality, ColumnType, SignatureDef};
+///
+/// // my_round(x INT64 [, digits INT64])
+/// let round = SignatureDef::new([ColumnType::Int64, ColumnType::Int64], ColumnType::Int64)
+///     .with_cardinalities([ArgumentCardinality::Required, ArgumentCardinality::Optional]);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum ArgumentCardinality {
+    /// The argument must appear exactly once.
+    #[default]
+    Required,
+    /// The argument may appear any number of times, including none.
+    Repeated,
+    /// The argument may appear at most once.
+    Optional,
+}
+
+impl ArgumentCardinality {
+    /// The `FunctionEnums::ArgumentCardinality` enum value.
+    const fn proto_value(self) -> i32 {
+        match self {
+            Self::Required => 0,
+            Self::Repeated => 1,
+            Self::Optional => 2,
+        }
+    }
+}
+
 /// One call signature of a [`FunctionDef`]: the argument types a call is checked
 /// against and the type it then returns.
 ///
@@ -478,6 +574,9 @@ pub struct SignatureDef {
     pub return_type: ArgumentType,
     /// The optional per-signature flags; see [`FunctionSignatureOptions`].
     pub options: FunctionSignatureOptions,
+    /// The cardinality of each argument; empty means every argument is required.
+    /// Set it with [`with_cardinalities`](Self::with_cardinalities).
+    pub cardinalities: Vec<ArgumentCardinality>,
 }
 
 impl SignatureDef {
@@ -492,7 +591,22 @@ impl SignatureDef {
             arguments: arguments.into_iter().map(Into::into).collect(),
             return_type: return_type.into(),
             options: FunctionSignatureOptions::new(),
+            cardinalities: Vec::new(),
         }
+    }
+
+    /// Sets how often each argument may occur, one entry per argument in order.
+    /// A length other than the argument count is rejected when the catalog is
+    /// registered. Optional and repeated arguments must be a templated
+    /// [`ArgumentType`] or a scalar [`ColumnType`] (not an array, struct, range,
+    /// map or proto).
+    #[must_use]
+    pub fn with_cardinalities(
+        mut self,
+        cardinalities: impl IntoIterator<Item = ArgumentCardinality>,
+    ) -> Self {
+        self.cardinalities = cardinalities.into_iter().collect();
+        self
     }
 
     /// Sets the signature's [`FunctionSignatureOptions`].
@@ -1447,6 +1561,105 @@ impl<'a> NameScope<'a> {
             .into_iter()
             .try_for_each(|name| self.claim(kind, name))
     }
+}
+
+/// Serializes a `FunctionProto` for a scalar function whose single argument is
+/// `argument` with `cardinality` (and which returns `INT64`), the carrier that
+/// `build_cardinality_argument_type` deserializes to obtain that argument.
+fn carrier_function_proto(
+    argument: &ArgumentType,
+    cardinality: ArgumentCardinality,
+) -> Result<Vec<u8>, Error> {
+    let mut options = Vec::new();
+    pb::append_int32(
+        &mut options,
+        FIELD_ARGUMENT_OPTIONS_PROTO_CARDINALITY,
+        cardinality.proto_value(),
+    );
+    let mut argument_proto = Vec::new();
+    match argument {
+        ArgumentType::Fixed(ty) => {
+            let type_kind = ty.scalar_type_kind().ok_or_else(|| {
+                Error::Protocol(
+                    "an optional or repeated argument must be a scalar or template type".to_owned(),
+                )
+            })?;
+            pb::append_int32(
+                &mut argument_proto,
+                FIELD_ARGUMENT_PROTO_KIND,
+                ARG_KIND_FIXED_PROTO,
+            );
+            pb::append_submessage(
+                &mut argument_proto,
+                FIELD_ARGUMENT_PROTO_TYPE,
+                &type_proto(type_kind),
+            );
+        }
+        template => {
+            let proto_kind = template
+                .template_kind()?
+                .and_then(|kind| kind.checked_sub(PROTO_KIND_OFFSET))
+                .ok_or_else(|| {
+                    Error::Protocol("template argument type has no signature kind".to_owned())
+                })?;
+            pb::append_int32(&mut argument_proto, FIELD_ARGUMENT_PROTO_KIND, proto_kind);
+        }
+    }
+    pb::append_submessage(&mut argument_proto, FIELD_ARGUMENT_PROTO_OPTIONS, &options);
+
+    let mut return_type = Vec::new();
+    pb::append_int32(
+        &mut return_type,
+        FIELD_ARGUMENT_PROTO_KIND,
+        ARG_KIND_FIXED_PROTO,
+    );
+    pb::append_int32(&mut return_type, FIELD_ARGUMENT_PROTO_NUM_OCCURRENCES, 1);
+    pb::append_submessage(
+        &mut return_type,
+        FIELD_ARGUMENT_PROTO_TYPE,
+        &type_proto(TYPE_KIND_INT64),
+    );
+
+    let mut signature = Vec::new();
+    pb::append_submessage(
+        &mut signature,
+        FIELD_SIGNATURE_PROTO_ARGUMENT,
+        &argument_proto,
+    );
+    pb::append_submessage(
+        &mut signature,
+        FIELD_SIGNATURE_PROTO_RETURN_TYPE,
+        &return_type,
+    );
+    let mut function_proto = Vec::new();
+    pb::append_string(
+        &mut function_proto,
+        FIELD_FUNCTION_PROTO_NAME_PATH,
+        "carrier",
+    );
+    pb::append_string(
+        &mut function_proto,
+        FIELD_FUNCTION_PROTO_GROUP,
+        USER_FUNCTION_GROUP,
+    );
+    pb::append_int32(
+        &mut function_proto,
+        FIELD_FUNCTION_PROTO_MODE,
+        FUNCTION_PROTO_MODE_SCALAR,
+    );
+    pb::append_submessage(
+        &mut function_proto,
+        FIELD_FUNCTION_PROTO_SIGNATURE,
+        &signature,
+    );
+    Ok(function_proto)
+}
+
+/// A serialized `TypeProto` of the scalar `type_kind`.
+fn type_proto(type_kind: i32) -> Vec<u8> {
+    let mut proto = Vec::new();
+    pb::append_int32(&mut proto, FIELD_TYPE_PROTO_KIND, type_kind);
+    proto
 }
 
 /// Rejects the catalog names that would abort the guest, recursing into
@@ -3026,8 +3239,7 @@ impl Module {
         let mut signature_ptrs = Vec::with_capacity(function.signatures.len());
         for signature in &function.signatures {
             let result_arg = self.build_argument_type(type_factory, &signature.return_type)?;
-            let argument_ptrs =
-                self.build_argument_types(type_factory, &signature.arguments, handles)?;
+            let argument_ptrs = self.build_signature_arguments(type_factory, signature, handles)?;
             let handle = if signature.options.is_default() {
                 self.new_function_signature(result_arg.ptr(), &argument_ptrs)?
             } else {
@@ -3050,6 +3262,108 @@ impl Module {
         self.register_function(catalog, handle.ptr())?;
         handles.push(handle);
         Ok(())
+    }
+
+    /// Builds the argument types of `signature`, giving each its cardinality.
+    fn build_signature_arguments(
+        &mut self,
+        type_factory: u64,
+        signature: &SignatureDef,
+        handles: &mut Vec<Handle>,
+    ) -> Result<Vec<u64>, Error> {
+        if signature.cardinalities.is_empty() {
+            return self.build_argument_types(type_factory, &signature.arguments, handles);
+        }
+        if signature.cardinalities.len() != signature.arguments.len() {
+            return Err(Error::Protocol(format!(
+                "signature has {} arguments but {} cardinalities",
+                signature.arguments.len(),
+                signature.cardinalities.len()
+            )));
+        }
+        let mut argument_ptrs = Vec::with_capacity(signature.arguments.len());
+        for (argument, cardinality) in signature.arguments.iter().zip(&signature.cardinalities) {
+            if *cardinality == ArgumentCardinality::Required {
+                let handle = self.build_argument_type(type_factory, argument)?;
+                argument_ptrs.push(handle.ptr());
+                handles.push(handle);
+            } else {
+                argument_ptrs.push(self.build_cardinality_argument_type(
+                    type_factory,
+                    argument,
+                    *cardinality,
+                    handles,
+                )?);
+            }
+        }
+        Ok(argument_ptrs)
+    }
+
+    /// Builds an optional or repeated `FunctionArgumentType`. The ABI's argument
+    /// constructors only take an occurrence *count* and `FunctionArgumentTypeOptions`
+    /// has no cardinality setter, so the cardinality is carried in through
+    /// `Function::Deserialize` of a one-argument `FunctionProto`, and the argument
+    /// is read back from that function. The returned pointer is owned by the
+    /// carrier function, which is pushed onto `handles` to keep it alive.
+    fn build_cardinality_argument_type(
+        &mut self,
+        type_factory: u64,
+        argument: &ArgumentType,
+        cardinality: ArgumentCardinality,
+        handles: &mut Vec<Handle>,
+    ) -> Result<u64, Error> {
+        let function_proto = carrier_function_proto(argument, cardinality)?;
+
+        let proto = self.acquire_handle(
+            SVC_FUNCTION_PROTO,
+            MID_NEW_FUNCTION_PROTO,
+            &[],
+            SVC_FUNCTION_PROTO,
+            MID_FREE_FUNCTION_PROTO,
+        )?;
+        let mut req = Vec::new();
+        pb::append_handle(&mut req, 1, proto.ptr());
+        pb::append_submessage(&mut req, 2, &function_proto);
+        let resp = self.invoke(SVC_MESSAGE_LITE, MID_PARSE_FROM_STRING, &req)?;
+        check_error(&resp)?;
+        if !pb::read_bool_at_field(&resp, 1)? {
+            return Err(Error::Protocol(
+                "ParseFromString rejected the carrier function".into(),
+            ));
+        }
+
+        let mut req = Vec::new();
+        pb::append_handle(&mut req, 1, proto.ptr());
+        pb::append_handle(&mut req, 3, type_factory);
+        let function = self.acquire_handle(
+            SVC_FUNCTION,
+            MID_FUNCTION_DESERIALIZE,
+            &req,
+            SVC_FUNCTION,
+            MID_FREE_FUNCTION,
+        )?;
+        let mut req = pb::handle_arg(function.ptr());
+        pb::append_int32(&mut req, 2, 0);
+        let resp = self.invoke(SVC_FUNCTION, MID_FUNCTION_GET_SIGNATURE, &req)?;
+        check_error(&resp)?;
+        let signature_ptr = pb::read_handle_at_field(&resp, 1)?;
+        let mut req = pb::handle_arg(signature_ptr);
+        pb::append_int32(&mut req, 2, 0);
+        let resp = self.invoke(
+            SVC_FUNCTION_SIGNATURE,
+            MID_FUNCTION_SIGNATURE_ARGUMENT,
+            &req,
+        )?;
+        check_error(&resp)?;
+        let argument_ptr = pb::read_handle_at_field(&resp, 1)?;
+        if argument_ptr == 0 {
+            return Err(Error::Protocol(
+                "carrier function yielded a null argument".into(),
+            ));
+        }
+        handles.push(proto);
+        handles.push(function);
+        Ok(argument_ptr)
     }
 
     /// Builds a required-once `FunctionArgumentType` for `argument`: a fixed type
