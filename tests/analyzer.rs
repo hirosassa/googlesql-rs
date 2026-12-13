@@ -15,11 +15,12 @@
 mod common;
 
 use googlesql::{
-    ArgumentType, Catalog, ColumnDef, ColumnType, ConstantDef, ConstantValue, EnumDef, EnumValue,
-    Error, ErrorMessageMode, FunctionDef, GraphEdgeTableDef, GraphLabelDef, GraphNodeReferenceDef,
-    GraphNodeTableDef, GraphPropertyDef, LanguageFeature, LanguageVersion, Module,
-    NameResolutionMode, NamedCatalog, NamedType, ProcedureDef, ProductMode, PropertyGraphDef,
-    QueryParameter, SignatureDef, StatementKind, StructField, TableDef, TvfArgument, TvfDef,
+    ArgumentCardinality, ArgumentType, Catalog, ColumnDef, ColumnType, ConstantDef, ConstantValue,
+    EnumDef, EnumValue, Error, ErrorMessageMode, FunctionDef, GraphEdgeTableDef, GraphLabelDef,
+    GraphNodeReferenceDef, GraphNodeTableDef, GraphPropertyDef, LanguageFeature, LanguageVersion,
+    Module, NameResolutionMode, NamedCatalog, NamedType, ProcedureDef, ProductMode,
+    PropertyGraphDef, QueryParameter, SignatureDef, StatementKind, StructField, TableDef,
+    TvfArgument, TvfDef,
 };
 
 #[test]
@@ -2572,6 +2573,173 @@ fn overloaded_function_picks_the_signature_by_argument_types() {
             .analyze_statement_in("SELECT my_abs(TRUE)", &catalog)
             .is_err(),
         "an argument type matching no overload must not resolve",
+    );
+}
+
+#[test]
+fn optional_argument_may_be_omitted_in_a_call() {
+    let mut module = Module::new().unwrap();
+    let catalog = Catalog {
+        functions: vec![
+            FunctionDef::new("opt").with_signature(
+                SignatureDef::new([ColumnType::Int64, ColumnType::Int64], ColumnType::Int64)
+                    .with_cardinalities([
+                        ArgumentCardinality::Required,
+                        ArgumentCardinality::Optional,
+                    ]),
+            ),
+        ],
+        ..Catalog::default()
+    };
+
+    assert!(
+        module
+            .analyze_statement_in("SELECT opt(1)", &catalog)
+            .is_ok()
+    );
+    assert!(
+        module
+            .analyze_statement_in("SELECT opt(1, 2)", &catalog)
+            .is_ok()
+    );
+    assert!(
+        module
+            .analyze_statement_in("SELECT opt()", &catalog)
+            .is_err(),
+        "the required argument must still be mandatory",
+    );
+    assert!(
+        module
+            .analyze_statement_in("SELECT opt(1, 2, 3)", &catalog)
+            .is_err(),
+        "an optional argument occurs at most once",
+    );
+}
+
+#[test]
+fn repeated_argument_accepts_zero_or_more_occurrences() {
+    let mut module = Module::new().unwrap();
+    let catalog = Catalog {
+        functions: vec![
+            FunctionDef::new("rep").with_signature(
+                SignatureDef::new([ColumnType::String, ColumnType::Int64], ColumnType::Int64)
+                    .with_cardinalities([
+                        ArgumentCardinality::Required,
+                        ArgumentCardinality::Repeated,
+                    ]),
+            ),
+        ],
+        ..Catalog::default()
+    };
+
+    for sql in [
+        "SELECT rep('a')",
+        "SELECT rep('a', 1)",
+        "SELECT rep('a', 1, 2, 3)",
+    ] {
+        assert!(module.analyze_statement_in(sql, &catalog).is_ok(), "{sql}");
+    }
+    assert!(
+        module
+            .analyze_statement_in("SELECT rep('a', 'b')", &catalog)
+            .is_err(),
+        "repeated occurrences are still type-checked",
+    );
+}
+
+#[test]
+fn optional_template_argument_may_be_omitted() {
+    let mut module = Module::new().unwrap();
+    let catalog = Catalog {
+        functions: vec![
+            FunctionDef::new("tpl").with_signature(
+                SignatureDef::new(
+                    [ArgumentType::Any(1), ArgumentType::Any(1)],
+                    ArgumentType::Any(1),
+                )
+                .with_cardinalities([ArgumentCardinality::Required, ArgumentCardinality::Optional]),
+            ),
+        ],
+        ..Catalog::default()
+    };
+    assert!(
+        module
+            .analyze_statement_in("SELECT tpl('x')", &catalog)
+            .is_ok()
+    );
+    assert!(
+        module
+            .analyze_statement_in("SELECT tpl('x', 'y')", &catalog)
+            .is_ok()
+    );
+}
+
+#[test]
+fn cardinalities_must_match_the_argument_count() {
+    let mut module = Module::new().unwrap();
+    let catalog =
+        Catalog {
+            functions: vec![FunctionDef::new("bad").with_signature(
+                SignatureDef::new([ColumnType::Int64], ColumnType::Int64).with_cardinalities([
+                    ArgumentCardinality::Required,
+                    ArgumentCardinality::Optional,
+                ]),
+            )],
+            ..Catalog::default()
+        };
+    assert!(
+        module
+            .analyze_statement_in("SELECT bad(1)", &catalog)
+            .is_err()
+    );
+}
+
+#[test]
+fn non_required_argument_of_a_composite_type_is_rejected() {
+    let mut module = Module::new().unwrap();
+    let catalog = Catalog {
+        functions: vec![
+            FunctionDef::new("arr").with_signature(
+                SignatureDef::new(
+                    [ColumnType::Array(Box::new(ColumnType::Int64))],
+                    ColumnType::Int64,
+                )
+                .with_cardinalities([ArgumentCardinality::Optional]),
+            ),
+        ],
+        ..Catalog::default()
+    };
+    // `SELECT 1` never calls `arr`, so the failure comes from registering it.
+    let err = module
+        .analyze_statement_in("SELECT 1", &catalog)
+        .unwrap_err();
+    assert!(
+        matches!(&err, Error::Protocol(msg) if msg.contains("scalar or template")),
+        "{err:?}",
+    );
+}
+
+#[test]
+fn required_argument_after_an_optional_one_is_rejected_by_googlesql() {
+    let mut module = Module::new().unwrap();
+    let catalog = Catalog {
+        functions: vec![
+            FunctionDef::new("bad").with_signature(
+                SignatureDef::new([ColumnType::Int64, ColumnType::Int64], ColumnType::Int64)
+                    .with_cardinalities([
+                        ArgumentCardinality::Optional,
+                        ArgumentCardinality::Required,
+                    ]),
+            ),
+        ],
+        ..Catalog::default()
+    };
+    let err = module
+        .analyze_statement_in("SELECT bad(1, 2)", &catalog)
+        .unwrap_err();
+    assert!(
+        matches!(&err, Error::GoogleSql(e) if e.to_string().contains("Optional arguments must be at the end")),
+        "{err:?}",
     );
 }
 

@@ -250,7 +250,8 @@ let columns = module.analyze_output_columns_in(
 module.analyze_output_columns_in("SELECT * FROM recent_users(5)", &catalog)?;
 ```
 
-Per-signature details live on `SignatureDef::with_options`
+Optional and repeated arguments are set with `SignatureDef::with_cardinalities`
+(`ArgumentCardinality`). Per-signature details live on `SignatureDef::with_options`
 (`FunctionSignatureOptions`: hidden / internal signatures, signatures gated on a
 language feature). `FunctionDef` and `SignatureDef` are `#[non_exhaustive]`, so
 build them with `new` / `scalar` / `aggregate` and the `with_*` methods.
@@ -372,8 +373,10 @@ goccy/googlesql-wasm exposes, so they are not part of the API:
 - Lambda arguments, function `Volatility` and host callbacks (for example a
   user-supplied `ConstantEvaluator`) — there is no corresponding ABI entry. Values
   and expressions are never *evaluated*; the analyzer only type-checks them.
-- Optional / default / named arguments of catalog functions — under investigation
-  ([#216](https://github.com/hirosassa/googlesql-rs/issues/216)).
+- Default values and named arguments of catalog functions — not exposed yet
+  ([#216](https://github.com/hirosassa/googlesql-rs/issues/216)). Optional and
+  repeated arguments *are* supported through `SignatureDef::with_cardinalities`,
+  for template and scalar argument types.
 - `EnableMaximumLanguageFeaturesForDevelopment` is internal to upstream and is
   intentionally not exposed. Without any setting the maximum feature set is enabled.
 
