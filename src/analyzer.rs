@@ -179,6 +179,15 @@ const FIELD_ARGUMENT_PROTO_TYPE: u32 = 2;
 const FIELD_ARGUMENT_PROTO_OPTIONS: u32 = 3;
 const FIELD_ARGUMENT_PROTO_NUM_OCCURRENCES: u32 = 4;
 const FIELD_ARGUMENT_OPTIONS_PROTO_CARDINALITY: u32 = 1;
+const FIELD_ARGUMENT_OPTIONS_PROTO_ARGUMENT_NAME: u32 = 11;
+const FIELD_ARGUMENT_OPTIONS_PROTO_DEFAULT_VALUE: u32 = 17;
+const FIELD_ARGUMENT_OPTIONS_PROTO_NAMED_ARGUMENT_KIND: u32 = 25;
+/// `ValueProto` field numbers of the scalar defaults.
+const FIELD_VALUE_PROTO_INT64: u32 = 2;
+const FIELD_VALUE_PROTO_BOOL: u32 = 5;
+const FIELD_VALUE_PROTO_DOUBLE: u32 = 7;
+const FIELD_VALUE_PROTO_STRING: u32 = 8;
+const FIELD_VALUE_PROTO_BYTES: u32 = 9;
 const FIELD_TYPE_PROTO_KIND: u32 = 1;
 /// `SignatureArgumentKind::ARG_KIND_EXPR_FIXED` as the serialized proto enum
 /// numbers it. The proto enum is one below the ABI enum used elsewhere in this
@@ -560,6 +569,86 @@ impl ArgumentCardinality {
     }
 }
 
+/// How a named argument may be passed (`FunctionEnums::NamedArgumentKind`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum NamedArgumentKind {
+    /// The argument can be passed by position or as `name => value`.
+    #[default]
+    PositionalOrNamed,
+    /// The argument can only be passed as `name => value`.
+    NamedOnly,
+    /// The argument can only be passed by position.
+    PositionalOnly,
+}
+
+impl NamedArgumentKind {
+    /// The `FunctionEnums::NamedArgumentKind` enum value.
+    const fn proto_value(self) -> i32 {
+        match self {
+            Self::PositionalOnly => 1,
+            Self::PositionalOrNamed => 2,
+            Self::NamedOnly => 3,
+        }
+    }
+}
+
+/// The default value of an optional argument, used when a call omits it. The
+/// value's type must be the argument's type.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum DefaultValue {
+    /// An `INT64` default.
+    Int64(i64),
+    /// A `BOOL` default.
+    Bool(bool),
+    /// A `DOUBLE` default.
+    Double(f64),
+    /// A `STRING` default.
+    String(String),
+    /// A `BYTES` default.
+    Bytes(Vec<u8>),
+}
+
+impl DefaultValue {
+    /// The serialized `ValueProto`.
+    fn value_proto(&self) -> Vec<u8> {
+        let mut proto = Vec::new();
+        match self {
+            Self::Int64(v) => pb::append_int64(&mut proto, FIELD_VALUE_PROTO_INT64, *v),
+            Self::Bool(v) => pb::append_bool(&mut proto, FIELD_VALUE_PROTO_BOOL, *v),
+            Self::Double(v) => pb::append_double(&mut proto, FIELD_VALUE_PROTO_DOUBLE, *v),
+            Self::String(v) => pb::append_string(&mut proto, FIELD_VALUE_PROTO_STRING, v),
+            // A `bytes` field is length-delimited like a submessage.
+            Self::Bytes(v) => pb::append_submessage(&mut proto, FIELD_VALUE_PROTO_BYTES, v),
+        }
+        proto
+    }
+}
+
+/// The name and default value of one argument of a [`SignatureDef`].
+///
+/// A name lets a call pass the argument as `name => value` (the
+/// [`NamedArguments`](LanguageFeature::NamedArguments) language feature must be
+/// enabled). A default requires the argument to be
+/// [`Optional`](ArgumentCardinality::Optional).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ArgumentOptions {
+    /// The argument name.
+    pub name: Option<String>,
+    /// How the argument may be passed; only meaningful with a [`name`](Self::name).
+    pub named_kind: NamedArgumentKind,
+    /// The value used when the call omits the argument.
+    pub default: Option<DefaultValue>,
+}
+
+impl ArgumentOptions {
+    /// Whether these options leave the argument unnamed and without a default.
+    const fn is_empty(&self) -> bool {
+        self.name.is_none() && self.default.is_none()
+    }
+}
+
 /// One call signature of a [`FunctionDef`]: the argument types a call is checked
 /// against and the type it then returns.
 ///
@@ -577,6 +666,9 @@ pub struct SignatureDef {
     /// The cardinality of each argument; empty means every argument is required.
     /// Set it with [`with_cardinalities`](Self::with_cardinalities).
     pub cardinalities: Vec<ArgumentCardinality>,
+    /// The name and default of each argument; empty means none has either.
+    /// Set it with [`with_argument_options`](Self::with_argument_options).
+    pub argument_options: Vec<ArgumentOptions>,
 }
 
 impl SignatureDef {
@@ -592,6 +684,7 @@ impl SignatureDef {
             return_type: return_type.into(),
             options: FunctionSignatureOptions::new(),
             cardinalities: Vec::new(),
+            argument_options: Vec::new(),
         }
     }
 
@@ -606,6 +699,18 @@ impl SignatureDef {
         cardinalities: impl IntoIterator<Item = ArgumentCardinality>,
     ) -> Self {
         self.cardinalities = cardinalities.into_iter().collect();
+        self
+    }
+
+    /// Sets the name and default of each argument, one entry per argument in
+    /// order. A length other than the argument count is rejected when the catalog
+    /// is registered.
+    #[must_use]
+    pub fn with_argument_options(
+        mut self,
+        options: impl IntoIterator<Item = ArgumentOptions>,
+    ) -> Self {
+        self.argument_options = options.into_iter().collect();
         self
     }
 
@@ -1563,19 +1668,48 @@ impl<'a> NameScope<'a> {
     }
 }
 
-/// Serializes a `FunctionProto` for a scalar function whose single argument is
-/// `argument` with `cardinality` (and which returns `INT64`), the carrier that
-/// `build_cardinality_argument_type` deserializes to obtain that argument.
-fn carrier_function_proto(
-    argument: &ArgumentType,
+/// Serializes the `FunctionArgumentTypeOptionsProto` of one carrier argument.
+fn argument_options_proto(
     cardinality: ArgumentCardinality,
-) -> Result<Vec<u8>, Error> {
+    argument_options: &ArgumentOptions,
+) -> Vec<u8> {
     let mut options = Vec::new();
     pb::append_int32(
         &mut options,
         FIELD_ARGUMENT_OPTIONS_PROTO_CARDINALITY,
         cardinality.proto_value(),
     );
+    if let Some(name) = &argument_options.name {
+        pb::append_string(
+            &mut options,
+            FIELD_ARGUMENT_OPTIONS_PROTO_ARGUMENT_NAME,
+            name,
+        );
+        pb::append_int32(
+            &mut options,
+            FIELD_ARGUMENT_OPTIONS_PROTO_NAMED_ARGUMENT_KIND,
+            argument_options.named_kind.proto_value(),
+        );
+    }
+    if let Some(default) = &argument_options.default {
+        pb::append_submessage(
+            &mut options,
+            FIELD_ARGUMENT_OPTIONS_PROTO_DEFAULT_VALUE,
+            &default.value_proto(),
+        );
+    }
+    options
+}
+
+/// Serializes a `FunctionProto` for a scalar function whose single argument is
+/// `argument` with `cardinality` (and which returns `INT64`), the carrier that
+/// `build_cardinality_argument_type` deserializes to obtain that argument.
+fn carrier_function_proto(
+    argument: &ArgumentType,
+    cardinality: ArgumentCardinality,
+    argument_options: &ArgumentOptions,
+) -> Result<Vec<u8>, Error> {
+    let options = argument_options_proto(cardinality, argument_options);
     let mut argument_proto = Vec::new();
     match argument {
         ArgumentType::Fixed(ty) => {
@@ -1606,6 +1740,9 @@ fn carrier_function_proto(
         }
     }
     pb::append_submessage(&mut argument_proto, FIELD_ARGUMENT_PROTO_OPTIONS, &options);
+    if cardinality == ArgumentCardinality::Required {
+        pb::append_int32(&mut argument_proto, FIELD_ARGUMENT_PROTO_NUM_OCCURRENCES, 1);
+    }
 
     let mut return_type = Vec::new();
     pb::append_int32(
@@ -3271,19 +3408,34 @@ impl Module {
         signature: &SignatureDef,
         handles: &mut Vec<Handle>,
     ) -> Result<Vec<u64>, Error> {
-        if signature.cardinalities.is_empty() {
-            return self.build_argument_types(type_factory, &signature.arguments, handles);
-        }
-        if signature.cardinalities.len() != signature.arguments.len() {
+        let count = signature.arguments.len();
+        if !signature.cardinalities.is_empty() && signature.cardinalities.len() != count {
             return Err(Error::Protocol(format!(
-                "signature has {} arguments but {} cardinalities",
-                signature.arguments.len(),
+                "signature has {count} arguments but {} cardinalities",
                 signature.cardinalities.len()
             )));
         }
-        let mut argument_ptrs = Vec::with_capacity(signature.arguments.len());
-        for (argument, cardinality) in signature.arguments.iter().zip(&signature.cardinalities) {
-            if *cardinality == ArgumentCardinality::Required {
+        if !signature.argument_options.is_empty() && signature.argument_options.len() != count {
+            return Err(Error::Protocol(format!(
+                "signature has {count} arguments but {} argument options",
+                signature.argument_options.len()
+            )));
+        }
+        let no_options = ArgumentOptions::default();
+        let mut argument_ptrs = Vec::with_capacity(count);
+        for (index, argument) in signature.arguments.iter().enumerate() {
+            let cardinality = signature
+                .cardinalities
+                .get(index)
+                .copied()
+                .unwrap_or_default();
+            let options = signature.argument_options.get(index).unwrap_or(&no_options);
+            if options.default.is_some() && cardinality != ArgumentCardinality::Optional {
+                return Err(Error::Protocol(format!(
+                    "argument {index} has a default value but is not optional"
+                )));
+            }
+            if cardinality == ArgumentCardinality::Required && options.is_empty() {
                 let handle = self.build_argument_type(type_factory, argument)?;
                 argument_ptrs.push(handle.ptr());
                 handles.push(handle);
@@ -3291,7 +3443,8 @@ impl Module {
                 argument_ptrs.push(self.build_cardinality_argument_type(
                     type_factory,
                     argument,
-                    *cardinality,
+                    cardinality,
+                    options,
                     handles,
                 )?);
             }
@@ -3310,9 +3463,10 @@ impl Module {
         type_factory: u64,
         argument: &ArgumentType,
         cardinality: ArgumentCardinality,
+        argument_options: &ArgumentOptions,
         handles: &mut Vec<Handle>,
     ) -> Result<u64, Error> {
-        let function_proto = carrier_function_proto(argument, cardinality)?;
+        let function_proto = carrier_function_proto(argument, cardinality, argument_options)?;
 
         let proto = self.acquire_handle(
             SVC_FUNCTION_PROTO,

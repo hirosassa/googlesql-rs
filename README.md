@@ -373,10 +373,11 @@ goccy/googlesql-wasm exposes, so they are not part of the API:
 - Lambda arguments, function `Volatility` and host callbacks (for example a
   user-supplied `ConstantEvaluator`) — there is no corresponding ABI entry. Values
   and expressions are never *evaluated*; the analyzer only type-checks them.
-- Default values and named arguments of catalog functions — not exposed yet
-  ([#216](https://github.com/hirosassa/googlesql-rs/issues/216)). Optional and
-  repeated arguments *are* supported through `SignatureDef::with_cardinalities`,
-  for template and scalar argument types.
+- Optional and repeated arguments, argument names (named-argument calls) and
+  default values of catalog functions *are* supported, through
+  `SignatureDef::with_cardinalities` and `SignatureDef::with_argument_options`.
+  They are limited to template and scalar argument types, and a default must be
+  a scalar (`INT64`, `BOOL`, `DOUBLE`, `STRING`, `BYTES`) of the argument's type.
 - `EnableMaximumLanguageFeaturesForDevelopment` is internal to upstream and is
   intentionally not exposed. Without any setting the maximum feature set is enabled.
 

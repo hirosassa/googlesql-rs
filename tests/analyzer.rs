@@ -15,12 +15,13 @@
 mod common;
 
 use googlesql::{
-    ArgumentCardinality, ArgumentType, Catalog, ColumnDef, ColumnType, ConstantDef, ConstantValue,
-    EnumDef, EnumValue, Error, ErrorMessageMode, FunctionDef, GraphEdgeTableDef, GraphLabelDef,
-    GraphNodeReferenceDef, GraphNodeTableDef, GraphPropertyDef, LanguageFeature, LanguageVersion,
-    Module, NameResolutionMode, NamedCatalog, NamedType, ProcedureDef, ProductMode,
-    PropertyGraphDef, QueryParameter, SignatureDef, StatementKind, StructField, TableDef,
-    TvfArgument, TvfDef,
+    ArgumentCardinality, ArgumentOptions, ArgumentType, Catalog, ColumnDef, ColumnType,
+    ConstantDef, ConstantValue, DefaultValue, EnumDef, EnumValue, Error, ErrorMessageMode,
+    FunctionDef, GraphEdgeTableDef, GraphLabelDef, GraphNodeReferenceDef, GraphNodeTableDef,
+    GraphPropertyDef, LanguageFeature, LanguageVersion, LiteralValue, Module, NameResolutionMode,
+    NamedArgumentKind, NamedCatalog, NamedType, ProcedureDef, ProductMode, PropertyGraphDef,
+    QueryParameter, ResolvedNode, SignatureDef, StatementKind, StructField, TableDef, TvfArgument,
+    TvfDef,
 };
 
 #[test]
@@ -3200,4 +3201,209 @@ fn each_language_feature_gates_its_own_syntax() {
             "without {feature:?}, {sql} must be rejected, got {disabled:?}"
         );
     }
+}
+
+fn named_catalog(
+    arguments: [ColumnType; 2],
+    cardinalities: [ArgumentCardinality; 2],
+    options: [ArgumentOptions; 2],
+) -> Catalog {
+    Catalog {
+        functions: vec![
+            FunctionDef::new("nd").with_signature(
+                SignatureDef::new(arguments, ColumnType::Int64)
+                    .with_cardinalities(cardinalities)
+                    .with_argument_options(options),
+            ),
+        ],
+        ..Catalog::default()
+    }
+}
+
+fn named(name: &str) -> ArgumentOptions {
+    ArgumentOptions {
+        name: Some(name.to_owned()),
+        ..ArgumentOptions::default()
+    }
+}
+
+/// The literal values of the arguments of the first function call in `sql`.
+fn call_literals(module: &mut Module, sql: &str, catalog: &Catalog) -> Vec<LiteralValue> {
+    fn find(node: &ResolvedNode) -> Option<&ResolvedNode> {
+        if node.kind() == "ResolvedFunctionCall" {
+            return Some(node);
+        }
+        node.children().iter().find_map(find)
+    }
+    let tree = module.resolved_tree_in(sql, catalog).unwrap().unwrap();
+    find(&tree)
+        .unwrap()
+        .children()
+        .iter()
+        .filter_map(|argument| argument.literal_value().cloned())
+        .collect()
+}
+
+#[test]
+fn named_arguments_resolve_by_name_in_any_order() {
+    let mut module = Module::new().unwrap();
+    let catalog = named_catalog(
+        [ColumnType::Int64, ColumnType::Int64],
+        [ArgumentCardinality::Required, ArgumentCardinality::Required],
+        [named("x"), named("y")],
+    );
+    for sql in [
+        "SELECT nd(1, 2)",
+        "SELECT nd(1, y => 2)",
+        "SELECT nd(x => 1, y => 2)",
+        "SELECT nd(y => 2, x => 1)",
+    ] {
+        assert_eq!(
+            call_literals(&mut module, sql, &catalog),
+            [LiteralValue::Int64(1), LiteralValue::Int64(2)],
+            "{sql}"
+        );
+    }
+    assert!(
+        module
+            .analyze_statement_in("SELECT nd(x => 1, z => 2)", &catalog)
+            .is_err(),
+        "an unknown argument name must not resolve",
+    );
+}
+
+#[test]
+fn named_only_argument_rejects_a_positional_call() {
+    let mut module = Module::new().unwrap();
+    let catalog = named_catalog(
+        [ColumnType::Int64, ColumnType::Int64],
+        [ArgumentCardinality::Required, ArgumentCardinality::Required],
+        [
+            named("x"),
+            ArgumentOptions {
+                named_kind: NamedArgumentKind::NamedOnly,
+                ..named("y")
+            },
+        ],
+    );
+    assert!(
+        module
+            .analyze_statement_in("SELECT nd(1, y => 2)", &catalog)
+            .is_ok()
+    );
+    assert!(
+        module
+            .analyze_statement_in("SELECT nd(1, 2)", &catalog)
+            .is_err(),
+        "a named-only argument cannot be passed by position",
+    );
+}
+
+#[test]
+fn omitted_optional_argument_takes_its_default() {
+    let mut module = Module::new().unwrap();
+    let catalog = named_catalog(
+        [ColumnType::Int64, ColumnType::Int64],
+        [ArgumentCardinality::Required, ArgumentCardinality::Optional],
+        [
+            named("x"),
+            ArgumentOptions {
+                default: Some(DefaultValue::Int64(7)),
+                ..named("y")
+            },
+        ],
+    );
+    assert_eq!(
+        call_literals(&mut module, "SELECT nd(1)", &catalog),
+        [LiteralValue::Int64(1), LiteralValue::Int64(7)],
+    );
+    assert_eq!(
+        call_literals(&mut module, "SELECT nd(x => 1)", &catalog),
+        [LiteralValue::Int64(1), LiteralValue::Int64(7)],
+    );
+    assert_eq!(
+        call_literals(&mut module, "SELECT nd(1, y => 2)", &catalog),
+        [LiteralValue::Int64(1), LiteralValue::Int64(2)],
+    );
+}
+
+#[test]
+fn unnamed_optional_argument_may_have_a_default() {
+    let mut module = Module::new().unwrap();
+    let catalog = named_catalog(
+        [ColumnType::String, ColumnType::String],
+        [ArgumentCardinality::Required, ArgumentCardinality::Optional],
+        [
+            ArgumentOptions::default(),
+            ArgumentOptions {
+                default: Some(DefaultValue::String("d".to_owned())),
+                ..ArgumentOptions::default()
+            },
+        ],
+    );
+    assert_eq!(
+        call_literals(&mut module, "SELECT nd('a')", &catalog),
+        [
+            LiteralValue::String("a".to_owned()),
+            LiteralValue::String("d".to_owned())
+        ],
+    );
+}
+
+#[test]
+fn default_requires_an_optional_argument() {
+    let mut module = Module::new().unwrap();
+    let catalog = named_catalog(
+        [ColumnType::Int64, ColumnType::Int64],
+        [ArgumentCardinality::Required, ArgumentCardinality::Required],
+        [
+            named("x"),
+            ArgumentOptions {
+                default: Some(DefaultValue::Int64(7)),
+                ..named("y")
+            },
+        ],
+    );
+    assert!(matches!(
+        module.analyze_statement_in("SELECT nd(1, 2)", &catalog),
+        Err(Error::Protocol(_))
+    ));
+}
+
+#[test]
+fn argument_options_must_match_the_argument_count() {
+    let mut module = Module::new().unwrap();
+    let catalog = Catalog {
+        functions: vec![
+            FunctionDef::new("nd").with_signature(
+                SignatureDef::new([ColumnType::Int64, ColumnType::Int64], ColumnType::Int64)
+                    .with_argument_options([named("x")]),
+            ),
+        ],
+        ..Catalog::default()
+    };
+    assert!(matches!(
+        module.analyze_statement_in("SELECT nd(1, 2)", &catalog),
+        Err(Error::Protocol(_))
+    ));
+}
+
+#[test]
+fn default_of_the_wrong_type_is_rejected() {
+    let mut module = Module::new().unwrap();
+    let catalog = named_catalog(
+        [ColumnType::Int64, ColumnType::Int64],
+        [ArgumentCardinality::Required, ArgumentCardinality::Optional],
+        [
+            named("x"),
+            ArgumentOptions {
+                default: Some(DefaultValue::String("d".to_owned())),
+                ..named("y")
+            },
+        ],
+    );
+    assert!(matches!(
+        module.analyze_statement_in("SELECT nd(1)", &catalog),
+        Err(Error::GoogleSql(_))
+    ));
 }

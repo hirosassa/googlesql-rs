@@ -21,6 +21,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   setter, so the cardinality is delivered through `Function::Deserialize` of a
   one-argument `FunctionProto`. Optional and repeated arguments are limited to
   template and scalar types.
+- `SignatureDef::with_argument_options`, `ArgumentOptions`, `NamedArgumentKind` and
+  `DefaultValue`: give a signature's arguments names (so a call can pass
+  `f(x => 1)`, with the `NamedArguments` language feature) and default values for
+  optional arguments (an omitted argument resolves to the default literal).
+  Probing #230 showed they ride the same carrier `FunctionProto`
+  (`argument_name`, `named_argument_kind`, `default_value`); setting
+  `default_value_type` makes the analyzer fail an internal check, so it is left
+  unset. Defaults are scalar (`INT64`, `BOOL`, `DOUBLE`, `STRING`, `BYTES`).
 
 ## [0.5.0] - 2026-12-13
 
