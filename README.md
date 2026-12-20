@@ -445,9 +445,11 @@ engine (this is how the differential tests compare them).
 - **`native-ffi`** (the default) links a prebuilt C-ABI shared library (a `cdylib`) with no
   wasm runtime, and also unlocks `Module::new_native_ffi`. `build.rs` downloads the optimized
   library for your target from a GitHub Release (zstd-compressed, SHA256-verified) and links it
-  in seconds. Prebuilt for `aarch64-apple-darwin` (Apple Silicon) and `x86_64-unknown-linux-gnu`;
-  **on any other target** (Windows, x86_64 macOS, aarch64 Linux, …) build the `cdylib` from
-  source and point `GUEST_FFI_LIB` at it, or disable the default and use `wasmtime` instead.
+  in seconds. Prebuilt for `aarch64-apple-darwin` (Apple Silicon), `x86_64-unknown-linux-gnu` and
+  `aarch64-unknown-linux-gnu`; **on any other target** (x86_64 macOS, Windows, …) build the
+  `cdylib` from source and point `GUEST_FFI_LIB` at it, or disable the default and use
+  `wasmtime` instead (the only option on Windows for now: the transpiled guest does not yet
+  compile for MSVC targets).
   Because a `cdylib` keeps its bundled `std` internal, it links cleanly under any rustc version.
   The guest is generated with a call-depth limit, so deeply nested SQL returns an ordinary
   `Error` instead of overflowing the host stack (releases of the prebuilt library before the
