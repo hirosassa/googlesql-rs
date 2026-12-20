@@ -354,7 +354,7 @@ jobs:
 
       - name: Differential test vs wasmtime (GUEST_FFI_LIB override)
         working-directory: googlesql-rs
-        run: cargo test --features wasmtime --test native_ffi
+        run: cargo test --features wasmtime --test native_ffi --test language_options_reuse
 
       # Exercise the download path build.rs takes for a released consumer: lay the
       # compressed cdylib out as a `file://` Release, pin its checksum, and link

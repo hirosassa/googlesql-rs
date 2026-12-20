@@ -11,7 +11,7 @@
     reason = "test code: a failed setup step should surface as a panic"
 )]
 
-use googlesql::Module;
+use googlesql::{LanguageFeature, LanguageVersion, Module};
 
 /// Gated behind the pipe-syntax feature.
 const PIPE: &str = "FROM t |> WHERE x > 1";
@@ -70,7 +70,7 @@ fn script_entries_keep_features_across_calls() {
 fn parse_expression_keeps_working_after_parses() {
     for (name, mut m) in backends() {
         m.parse_statement(PIPE).unwrap();
-        m.parse_statement(PIPE).ok();
+        m.parse_statement(PIPE).unwrap();
         m.parse_expression("1 + 2")
             .unwrap_or_else(|e| panic!("{name}: {e}"));
     }
@@ -119,7 +119,7 @@ fn analyze_alone_keeps_features_across_calls() {
 fn analyze_after_parse_keeps_features() {
     for (name, mut m) in backends() {
         m.parse_statement(PIPE).unwrap();
-        m.parse_statement(PIPE).ok();
+        m.parse_statement(PIPE).unwrap();
         m.analyze_statement("FROM (SELECT 1 AS x) |> WHERE x > 0")
             .unwrap_or_else(|e| panic!("{name} pipe after parse: {e}"));
     }
@@ -137,5 +137,55 @@ fn qualify_identifier_reparses_after_other_parses() {
         m.parse_statement(PIPE).unwrap();
         m.parse_statement(&formatted)
             .unwrap_or_else(|e| panic!("{name} reparse {formatted:?}: {e}"));
+    }
+}
+
+/// The re-apply must honor every configured mode, not only the default Maximum
+/// set: a disabled feature stays disabled and a minimal set stays minimal across
+/// repeated parses, while the enabled ones keep working.
+#[test]
+fn configured_modes_survive_repeated_parses() {
+    for (name, mut m) in backends() {
+        m.disable_language_features(&[LanguageFeature::Tablesample]);
+        for round in 0..3 {
+            m.parse_statement(PIPE)
+                .unwrap_or_else(|e| panic!("{name} {round} pipe: {e}"));
+            m.analyze_statement("SELECT 1 FROM (SELECT 1 AS x) TABLESAMPLE BERNOULLI (10 PERCENT)")
+                .expect_err("TABLESAMPLE stays disabled");
+        }
+    }
+    for (name, mut m) in backends() {
+        m.enable_only_language_features(&[LanguageFeature::AnalyticFunctions]);
+        for round in 0..3 {
+            m.analyze_statement("SELECT ROW_NUMBER() OVER () FROM (SELECT 1 AS x)")
+                .unwrap_or_else(|e| panic!("{name} {round} analytic: {e}"));
+            m.parse_statement("SELECT 1").unwrap();
+        }
+    }
+    for (name, mut m) in backends() {
+        m.set_language_version(LanguageVersion::V1_0);
+        for round in 0..3 {
+            m.parse_statement("SELECT 1")
+                .unwrap_or_else(|e| panic!("{name} {round} v1_0: {e}"));
+            m.analyze_statement("SELECT 1")
+                .unwrap_or_else(|e| panic!("{name} {round} v1_0 analyze: {e}"));
+        }
+    }
+}
+
+/// Reservable-keyword overrides used to force a fresh handle per parse; they must
+/// now persist on the one re-applied handle.
+#[test]
+fn keyword_overrides_survive_repeated_parses() {
+    for (name, mut m) in backends() {
+        m.enable_reservable_keyword("QUALIFY", true);
+        for round in 0..3 {
+            m.parse_statement("SELECT 1")
+                .unwrap_or_else(|e| panic!("{name} {round}: {e}"));
+            m.parse_statement("SELECT qualify FROM t")
+                .expect_err("QUALIFY stays reserved");
+            m.analyze_statement("SELECT qualify FROM (SELECT 1 AS qualify)")
+                .expect_err("QUALIFY stays reserved for analysis");
+        }
     }
 }
