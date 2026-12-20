@@ -320,7 +320,9 @@ if let Err(Error::GoogleSql(err)) = module.analyze_output_columns("SELECT missin
 ## Examples
 
 Runnable examples live in [`examples/`](examples). Each builds its own catalog
-and prints real output:
+and prints real output.
+
+**Small API tours**
 
 ```sh
 cargo run --example demo
@@ -331,6 +333,25 @@ cargo run --example referenced_tables
 cargo run --example resolved_tree
 cargo run --example error_location
 ```
+
+**Command-line tools** — they read the files you pass, or stdin, so they double
+as templates for building your own tooling:
+
+```sh
+# sqlfmt: format every statement; --check exits 1 if anything would change
+echo 'select a,b from t where a>1' | cargo run --example sqlfmt
+cargo run --example sqlfmt -- --check queries.sql
+
+# lineage: columns read per table, and where each output column comes from
+echo 'SELECT id, UPPER(name) AS shout FROM users' |
+  cargo run --example lineage -- --table users=id:INT64,name:STRING
+
+# lint: SELECT * and UPDATE/DELETE without WHERE (exits 1 on findings)
+echo 'SELECT * FROM t' | cargo run --example lint
+```
+
+CI builds every example (`cargo build --examples`) and runs them, and
+`tests/examples.rs` checks the CLI tools' output and exit codes.
 
 ## Status
 
