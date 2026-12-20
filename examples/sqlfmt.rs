@@ -4,6 +4,9 @@
 //! `GoogleSQL`'s canonical layout. With `--check` nothing is printed; the exit
 //! status says whether every input was already formatted.
 //!
+//! Comments are not preserved: the formatter works from each statement's parsed
+//! form, so `--check` also reports a file whose only difference is a comment.
+//!
 //! Run with: `echo 'select a,b from t' | cargo run --example sqlfmt`
 //!
 //! Exit status: 0 ok, 1 `--check` found unformatted input, 2 error.

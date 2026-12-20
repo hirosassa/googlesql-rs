@@ -80,7 +80,12 @@ fn check(node: &AstNode, findings: &mut Vec<Finding>) {
         }
         "ASTDeleteStatement" | "ASTUpdateStatement" if !has_where(node) => {
             // The statement node has no byte range, so report at its target table.
-            if let Some(start) = node.children().first().and_then(AstNode::byte_range) {
+            if let Some(start) = node
+                .children()
+                .iter()
+                .find(|c| c.kind() == "ASTPathExpression")
+                .and_then(AstNode::byte_range)
+            {
                 findings.push(Finding {
                     offset: start.start,
                     rule: "dml-without-where",
@@ -95,22 +100,26 @@ fn check(node: &AstNode, findings: &mut Vec<Finding>) {
     }
 }
 
-/// Whether an `UPDATE`/`DELETE` has a `WHERE` expression: any child that is not
-/// the target, alias, assignment list, `FROM`, or a trailing clause.
+/// Whether an `UPDATE`/`DELETE` has a `WHERE` expression: a child after the
+/// target table that is not an alias, assignment list, `FROM`, or trailing clause.
+/// The target is skipped by position because a bare-column `WHERE flag` has the
+/// same node kind as the target.
 fn has_where(node: &AstNode) -> bool {
-    node.children().iter().any(|c| {
-        !matches!(
-            c.kind(),
-            "ASTPathExpression"
-                | "ASTAlias"
-                | "ASTHint"
-                | "ASTWithOffset"
-                | "ASTAssertRowsModified"
-                | "ASTReturningClause"
-                | "ASTUpdateItemList"
-                | "ASTFromClause"
-        )
-    })
+    node.children()
+        .iter()
+        .skip_while(|c| c.kind() != "ASTPathExpression")
+        .skip(1)
+        .any(|c| {
+            !matches!(
+                c.kind(),
+                "ASTAlias"
+                    | "ASTWithOffset"
+                    | "ASTAssertRowsModified"
+                    | "ASTReturningClause"
+                    | "ASTUpdateItemList"
+                    | "ASTFromClause"
+            )
+        })
 }
 
 fn line_col(sql: &str, offset: usize) -> (usize, usize) {

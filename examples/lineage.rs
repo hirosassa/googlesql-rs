@@ -11,12 +11,12 @@
 //! Output-column attribution is best effort: it follows the expressions that
 //! compute each output column, falling back to the single table read that has a
 //! column of that name; a column renamed inside a subquery is reported as
-//! untraced. Exit status: 0 ok, 2 error.
+//! untraced. Each input is analyzed as a single statement. Exit status: 0 ok, 2 error.
 
 #[path = "common/mod.rs"]
 mod common;
 
-use googlesql::{ColumnDef, ColumnType, Module, ResolvedNode, TableDef};
+use googlesql::{AstNode, ColumnDef, ColumnType, Module, ResolvedNode, TableDef};
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
 
@@ -62,6 +62,10 @@ fn report(module: &mut Module, tables: &[TableDef], sql: &str) -> Result<(), goo
     }
 
     let outputs = module.analyze_output_columns(sql, tables)?;
+    // An aliased item may be a rename the resolved tree cannot trace back, so it
+    // must not fall back to a same-named catalog column.
+    let mut aliases = BTreeSet::new();
+    collect_aliases(module.parse_statement(sql)?.root(), &mut aliases);
     let mut sources = BTreeMap::new();
     if let Some(root) = module.resolved_tree(sql, tables)? {
         collect_sources(&root, tables, &mut sources);
@@ -69,7 +73,13 @@ fn report(module: &mut Module, tables: &[TableDef], sql: &str) -> Result<(), goo
     println!("Output columns:");
     for col in &outputs {
         let from = sources.get(col.name()).map_or_else(
-            || passthrough_source(&read, col.name()),
+            || {
+                if aliases.contains(col.name()) {
+                    "(untraced)".to_string()
+                } else {
+                    passthrough_source(&read, col.name())
+                }
+            },
             |set| {
                 if set.is_empty() {
                     "(no source columns)".to_string()
@@ -81,6 +91,24 @@ fn report(module: &mut Module, tables: &[TableDef], sql: &str) -> Result<(), goo
         println!("  {} <- {from}", col.name());
     }
     Ok(())
+}
+
+/// Collects the aliases given to select-list items.
+fn collect_aliases(node: &AstNode, out: &mut BTreeSet<String>) {
+    if node.kind() == "ASTSelectColumn" {
+        for alias in node.children().iter().filter(|c| c.kind() == "ASTAlias") {
+            out.extend(
+                alias
+                    .children()
+                    .iter()
+                    .filter_map(AstNode::identifier)
+                    .map(str::to_string),
+            );
+        }
+    }
+    for child in node.children() {
+        collect_aliases(child, out);
+    }
 }
 
 /// Attributes a pass-through output column (`SELECT id`), which the resolved tree
@@ -98,7 +126,6 @@ fn passthrough_source(read: &[googlesql::TableRef], name: &str) -> String {
 
 /// Maps each computed column's name to the `table.column` sources it reads.
 ///
-/// Direct references to catalog columns are recorded under their own name too.
 fn collect_sources(
     node: &ResolvedNode,
     tables: &[TableDef],
@@ -108,13 +135,6 @@ fn collect_sources(
         let mut refs = BTreeSet::new();
         collect_refs(node, tables, &mut refs);
         out.entry(name.to_string()).or_default().extend(refs);
-    }
-    if let Some(col) = node.column_ref()
-        && is_catalog_table(tables, col.table())
-    {
-        out.entry(col.name().to_string())
-            .or_default()
-            .insert(format!("{}.{}", col.table(), col.name()));
     }
     for child in node.children() {
         collect_sources(child, tables, out);

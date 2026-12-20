@@ -147,3 +147,24 @@ fn lint_accepts_clean_sql() {
     );
     assert!(out.status.success(), "{}", stdout(&out));
 }
+
+#[test]
+fn lint_does_not_mistake_a_bare_column_where_for_the_target() {
+    let out = run(
+        "lint",
+        &[],
+        "DELETE FROM t WHERE is_deleted; UPDATE t SET a = 1 WHERE flag",
+    );
+    assert!(out.status.success(), "{}", stdout(&out));
+}
+
+#[test]
+fn lineage_does_not_blame_where_columns_on_a_renamed_output() {
+    let out = run(
+        "lineage",
+        &["--table", "users=id:INT64,name:STRING"],
+        "SELECT name AS id FROM users WHERE id > 1",
+    );
+    let text = stdout(&out);
+    assert!(!text.contains("users.id"), "{text}");
+}
