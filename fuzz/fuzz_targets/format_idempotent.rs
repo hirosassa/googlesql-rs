@@ -27,10 +27,19 @@ fuzz_target!(|data: &[u8]| {
         };
         // `parse_statements`, not `parse_statement`: the formatter keeps `;`
         // separators, so a multi-statement input formats to multiple statements.
-        if let Err(err) = e.run(|m| m.parse_statements(&once)) {
-            panic!(
-                "formatted output does not re-parse ({err}):\ninput:  {sql:?}\noutput: {once:?}"
-            );
+        // A syntax error shows up in `error()`, not as `Err`.
+        match e.run(|m| m.parse_statements(&once)) {
+            Ok(p) if p.is_complete() && !p.statements().is_empty() => {}
+            // Needs a language feature the module does not enable (e.g. QUALIFY);
+            // only a regression if the input itself parsed.
+            Ok(_) if !matches!(e.run(|m| m.parse_statements(sql)), Ok(p) if p.is_complete()) => {
+                return;
+            }
+            Ok(p) => panic!(
+                "formatted output does not re-parse ({:?}):\ninput:  {sql:?}\noutput: {once:?}",
+                p.error()
+            ),
+            Err(err) => panic!("parse_statements engine failure on {once:?}: {err}"),
         }
         let twice = e
             .run(|m| m.format_sql(&once))

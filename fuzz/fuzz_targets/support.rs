@@ -9,8 +9,10 @@
 
 use googlesql::{Error, Module};
 
-/// Inputs above this size mostly exercise the engine's allocator, not the parser.
-pub const MAX_INPUT_BYTES: usize = 4096;
+/// Deep nesting (about 1600 chained terms, ~3 KiB) trips the engine's documented
+/// call-depth limit, which returns `Error::Wasm` and poisons the module. That is
+/// expected behaviour, not a finding, so inputs stay well below it.
+pub const MAX_INPUT_BYTES: usize = 1024;
 
 pub struct Engine {
     module: Option<Module>,

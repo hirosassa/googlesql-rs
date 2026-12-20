@@ -7,7 +7,7 @@ edition = "2024"
 [package.metadata]
 cargo-fuzz = true
 
-# Independent of the main crate's workspace (excluded there) so its nightly-only
+# Independent of the main crate's workspace (it declares its own `[workspace]`) so its nightly-only
 # `libfuzzer-sys` dependency and sanitizer flags never touch normal builds.
 [workspace]
 

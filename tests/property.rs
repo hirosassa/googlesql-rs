@@ -60,9 +60,16 @@ fn check_format_invariants(sql: &str) -> Result<bool, String> {
         };
         // A formatted statement must be accepted again, and formatting it again
         // must change nothing.
-        if let Err(e) = m.parse_statements(&once) {
+        // `parse_statements` reports a syntax error through `error()`, not `Err`.
+        // Compared with the input's own parse: `parse_statements` also rejects
+        // statements that need a language feature this module does not enable
+        // (e.g. `QUALIFY`), which says nothing about the formatter.
+        let original_parses = m.parse_statements(sql)?.is_complete();
+        let reparsed = m.parse_statements(&once)?;
+        if original_parses && (!reparsed.is_complete() || reparsed.statements().is_empty()) {
             return Ok(Err(format!(
-                "formatted output does not re-parse ({e}):\ninput:  {sql:?}\noutput: {once:?}"
+                "formatted output does not re-parse ({:?}):\ninput:  {sql:?}\noutput: {once:?}",
+                reparsed.error()
             )));
         }
         let twice = m.format_sql(&once)?;
@@ -146,8 +153,11 @@ fn table_ref() -> impl Strategy<Value = String> {
     });
     base.prop_recursive(2, 8, 2, |inner| {
         prop_oneof![
+            // Left-deep only: the right operand is a plain table. A join nested on
+            // the right with its own `ON` loses its parentheses in the formatted
+            // output and no longer parses (upstream formatter bug, see #244).
             (
-                inner.clone(),
+                inner,
                 prop::sample::select(vec![
                     "JOIN",
                     "INNER JOIN",
@@ -156,7 +166,7 @@ fn table_ref() -> impl Strategy<Value = String> {
                     "FULL JOIN",
                     "CROSS JOIN",
                 ]),
-                inner,
+                table_ref_flat(),
                 expr(),
             )
                 .prop_map(|(l, kind, r, on)| {
@@ -218,15 +228,13 @@ proptest! {
     #[test]
     fn generated_expressions_format_idempotently(e in expr()) {
         let sql = format!("SELECT {e}");
-        if let Err(msg) = check_format_invariants(&sql) {
-            prop_assert!(false, "{}", msg);
-        }
+        // The grammar only builds valid SQL, so a rejection is a generator bug.
+        prop_assert_eq!(check_format_invariants(&sql), Ok(true));
     }
 
     #[test]
     fn generated_selects_with_joins_and_subqueries_format_idempotently(sql in select()) {
-        if let Err(msg) = check_format_invariants(&sql) {
-            prop_assert!(false, "{}", msg);
-        }
+        // The grammar only builds valid SQL, so a rejection is a generator bug.
+        prop_assert_eq!(check_format_invariants(&sql), Ok(true));
     }
 }

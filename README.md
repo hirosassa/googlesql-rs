@@ -446,7 +446,9 @@ Two layers check the parser, formatter and analyzer against the real engine (no 
 - **Property tests** run under a plain `cargo test` (`tests/property.rs`). Every SQL
   string the other tests use, plus a small `proptest` grammar of expressions, `SELECT`,
   `JOIN` and subqueries, must satisfy: whatever `format_sql` accepts re-parses, and
-  `format(format(x)) == format(x)`. They run on whichever engine is enabled, so CI covers
+  `format(format(x)) == format(x)`. `proptest` draws a fresh random seed each run, so a latent formatter bug can surface
+  as an intermittent failure (re-run with the printed minimal input). They run on
+  whichever engine is enabled, so CI covers
   both `wasmtime` and `native-ffi`.
 - **Fuzz targets** live in [`fuzz/`](fuzz) (a separate crate, nightly +
   [`cargo-fuzz`](https://rust-fuzz.github.io/book/cargo-fuzz.html)):
@@ -472,7 +474,10 @@ regression test.
 **What this does and does not guarantee.** CI runs a ~60 s smoke per target on pull
 requests and a longer run nightly (`.github/workflows/fuzz.yaml`, not a required check).
 That is evidence against crashes and formatter round-trip regressions in the explored
-input space, not a proof: inputs are capped at 4 KiB, only the formatter's
+input space, not a proof: the parser itself runs as uninstrumented wasm/native code, so
+libFuzzer's coverage feedback sees only the Rust host side and mutation is close to
+random around the seed corpus; inputs are capped at 1 KiB (deeper nesting hits the
+documented call-depth limit); only the formatter's
 idempotence/re-parsability is checked (not that the output means the same thing as the
 input), and analysis is exercised against one small catalog.
 

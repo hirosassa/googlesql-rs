@@ -41,6 +41,7 @@ on:
       - 'native/guest-ffi/**'
       - 'tests/native_ffi.rs'
       - 'tests/property.rs'
+      - 'tests/ast.rs'
       - 'tests/data/sql_corpus.sql'
       - 'tests/build_helpers.rs'
       - 'scripts/update-native-ffi-pins.sh'

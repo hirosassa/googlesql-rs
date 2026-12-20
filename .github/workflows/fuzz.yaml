@@ -12,6 +12,7 @@ on:
       - 'fuzz/**'
       - 'tests/data/sql_corpus.sql'
       - 'Cargo.toml'
+      - 'build_helpers.rs'
       - 'build.rs'
       - '.github/workflows/fuzz.yaml'
   schedule:
@@ -56,6 +57,16 @@ jobs:
         uses: taiki-e/install-action@v2.90.16
         with:
           tool: cargo-fuzz
+
+      - name: Restore the corpus
+        # Keeps what earlier runs discovered, so the nightly run builds on it
+        # instead of restarting from the seeds. The unique key saves a fresh copy
+        # each run; restore-keys picks up the latest one.
+        uses: actions/cache@v6.1.0
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
 
       - name: Seed the corpus from the test SQL
         # One statement per file: libFuzzer mutates whole inputs, so this starts
