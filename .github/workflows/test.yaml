@@ -64,6 +64,27 @@ jobs:
       - name: Run cargo test
         run: cargo test --release --no-default-features --features wasmtime
 
+      - name: Build examples
+        run: cargo build --release --examples --no-default-features --features wasmtime
+
+      - name: Run examples
+        # A light smoke run of every example against the just-built binaries, so
+        # a runtime regression in one (not only a compile error) fails CI. The
+        # CLI examples' behaviour is asserted in `tests/examples.rs`; this also
+        # covers the demos and the stdin/exit-code plumbing end to end.
+        run: |
+          for ex in demo format analyze output_columns referenced_tables resolved_tree error_location; do
+            echo "::group::$ex"
+            ./target/release/examples/"$ex"
+            echo "::endgroup::"
+          done
+          echo 'select a,b from t' | ./target/release/examples/sqlfmt
+          echo 'SELECT id FROM users' | ./target/release/examples/lineage --table users=id:INT64
+          # `lint` exits 1 on findings (the expected result here), which would
+          # trip the shell's pipefail, so capture its output separately.
+          findings=$(echo 'SELECT * FROM t' | ./target/release/examples/lint || true)
+          echo "$findings" | grep -q select-star
+
   # The `bundled-tzdb` code path (windows-only by cfg, unix-only by feature)
   # is invisible to the job above: on linux `cfg(windows)` never fires and the
   # plain `wasmtime` feature set leaves the whole block uncompiled. Lint and
