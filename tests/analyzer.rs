@@ -17,11 +17,11 @@ mod common;
 use googlesql::{
     ArgumentCardinality, ArgumentOptions, ArgumentType, Catalog, ColumnDef, ColumnType,
     ConstantDef, ConstantValue, DefaultValue, EnumDef, EnumValue, Error, ErrorMessageMode,
-    FunctionDef, FunctionSignatureOptions, GraphEdgeTableDef, GraphLabelDef, GraphNodeReferenceDef,
-    GraphNodeTableDef, GraphPropertyDef, LanguageFeature, LanguageVersion, LiteralValue, Module,
-    NameResolutionMode, NamedArgumentKind, NamedCatalog, NamedType, ProcedureDef, ProductMode,
-    PropertyGraphDef, QueryParameter, ResolvedNode, SignatureDef, StatementKind, StructField,
-    TableDef, TvfArgument, TvfDef,
+    FunctionDef, FunctionKind, FunctionOptions, FunctionSignatureOptions, GraphEdgeTableDef,
+    GraphLabelDef, GraphNodeReferenceDef, GraphNodeTableDef, GraphPropertyDef, LanguageFeature,
+    LanguageVersion, LiteralValue, Module, NameResolutionMode, NamedArgumentKind, NamedCatalog,
+    NamedType, ProcedureDef, ProductMode, PropertyGraphDef, QueryParameter, ResolvedNode,
+    SignatureDef, StatementKind, StructField, TableDef, TvfArgument, TvfDef, WindowOrderSupport,
 };
 
 #[test]
@@ -4061,4 +4061,178 @@ fn procedure_without_a_signature_takes_no_arguments() {
 
     assert_resolves(&mut module, "CALL p()", &catalog);
     assert_rejected(&mut module, "CALL p(1)", &catalog);
+}
+
+/// A catalog holding `f(INT64)` of `kind` with `options`, and a table `t(n INT64)`.
+fn window_catalog(kind: FunctionKind, options: FunctionOptions) -> Catalog {
+    Catalog {
+        tables: vec![TableDef {
+            name: "t".into(),
+            columns: vec![ColumnDef {
+                name: "n".into(),
+                ty: ColumnType::Int64,
+            }],
+        }],
+        functions: vec![
+            FunctionDef::scalar("f", [ColumnType::Int64], ColumnType::Int64)
+                .with_kind(kind)
+                .with_options(options),
+        ],
+        ..Catalog::default()
+    }
+}
+
+fn analysis_error(module: &mut Module, sql: &str, catalog: &Catalog) -> Option<String> {
+    module
+        .analyze_statement_in(sql, catalog)
+        .err()
+        .map(|e| e.to_string())
+}
+
+#[test]
+fn window_ordering_support_controls_over_order_by() {
+    const EMPTY: &str = "SELECT f(n) OVER () FROM t";
+    const ORDERED: &str = "SELECT f(n) OVER (ORDER BY n) FROM t";
+    // (support, expected error for EMPTY, expected error for ORDERED)
+    let cases = [
+        (
+            WindowOrderSupport::Unsupported,
+            None,
+            Some("Window ORDER BY is not allowed"),
+        ),
+        (WindowOrderSupport::Optional, None, None),
+        (
+            WindowOrderSupport::Required,
+            Some("Window ORDER BY is required"),
+            None,
+        ),
+    ];
+    let mut module = Module::new().unwrap();
+    for kind in [FunctionKind::Analytic, FunctionKind::Aggregate] {
+        for (support, empty_error, ordered_error) in cases {
+            let options = FunctionOptions::new()
+                .with_supports_over_clause(true)
+                .with_window_ordering_support(support);
+            let catalog = window_catalog(kind, options);
+            for (sql, expected) in [(EMPTY, empty_error), (ORDERED, ordered_error)] {
+                let err = analysis_error(&mut module, sql, &catalog);
+                match expected {
+                    None => assert!(err.is_none(), "{kind:?} {support:?} `{sql}`: {err:?}"),
+                    Some(message) => assert!(
+                        err.as_deref().is_some_and(|e| e.contains(message)),
+                        "{kind:?} {support:?} `{sql}`: {err:?}"
+                    ),
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn window_ordering_support_keeps_the_other_options_and_signatures() {
+    let mut module = Module::new().unwrap();
+    let options = FunctionOptions::new()
+        .with_window_ordering_support(WindowOrderSupport::Required)
+        .with_supports_window_framing(true)
+        .with_sql_name("G");
+    let mut catalog = window_catalog(FunctionKind::Analytic, options.clone());
+    // A second overload and an optional argument both survive the carrier.
+    catalog.functions = vec![
+        FunctionDef::new("f")
+            .with_kind(FunctionKind::Analytic)
+            .with_options(options)
+            .with_signature(
+                SignatureDef::new([ColumnType::Int64, ColumnType::Int64], ColumnType::Int64)
+                    .with_cardinalities([
+                        ArgumentCardinality::Required,
+                        ArgumentCardinality::Optional,
+                    ]),
+            )
+            .with_signature(SignatureDef::new([ColumnType::String], ColumnType::String)),
+    ];
+    catalog.tables[0].columns.push(ColumnDef {
+        name: "s".into(),
+        ty: ColumnType::String,
+    });
+    for sql in [
+        "SELECT f(n) OVER (ORDER BY n) FROM t",
+        "SELECT f(n, 1) OVER (ORDER BY n) FROM t",
+        "SELECT f(s) OVER (ORDER BY n) FROM t",
+        "SELECT f(n) OVER (ORDER BY n ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM t",
+    ] {
+        assert!(
+            analysis_error(&mut module, sql, &catalog).is_none(),
+            "{sql}"
+        );
+    }
+    // `sql_name` names the function in the signature-mismatch error.
+    let err = analysis_error(
+        &mut module,
+        "SELECT f(TRUE) OVER (ORDER BY n) FROM t",
+        &catalog,
+    )
+    .unwrap();
+    assert!(err.contains("function G"), "sql_name is kept: {err}");
+    // Repeated registration of the carrier-built function stays healthy.
+    for _ in 0..20 {
+        assert!(
+            analysis_error(
+                &mut module,
+                "SELECT f(n) OVER (ORDER BY n) FROM t",
+                &catalog
+            )
+            .is_none()
+        );
+    }
+}
+
+#[test]
+fn window_ordering_support_rejects_unrepresentable_options() {
+    let mut module = Module::new().unwrap();
+    let optional = || {
+        FunctionOptions::new()
+            .with_supports_over_clause(true)
+            .with_window_ordering_support(WindowOrderSupport::Optional)
+    };
+    let cases = [
+        (
+            "no OVER",
+            FunctionKind::Aggregate,
+            FunctionOptions::new().with_window_ordering_support(WindowOrderSupport::Optional),
+        ),
+        (
+            "no distinct",
+            FunctionKind::Analytic,
+            optional().with_supports_distinct_modifier(false),
+        ),
+        (
+            "no where",
+            FunctionKind::Analytic,
+            optional().with_supports_where_modifier(false),
+        ),
+        (
+            "no group by",
+            FunctionKind::Analytic,
+            optional().with_supports_group_by_modifier(false),
+        ),
+        (
+            "hidden signatures",
+            FunctionKind::Analytic,
+            optional().with_hide_supported_signatures(true),
+        ),
+    ];
+    for (label, kind, options) in cases {
+        let catalog = window_catalog(kind, options);
+        let result = module.analyze_statement_in("SELECT 1", &catalog);
+        assert!(
+            matches!(result, Err(Error::Protocol(_))),
+            "{label}: {result:?}"
+        );
+    }
+    // The module is still usable.
+    assert!(
+        module
+            .analyze_statement_in("SELECT 1", &Catalog::default())
+            .is_ok()
+    );
 }

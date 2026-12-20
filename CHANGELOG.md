@@ -69,6 +69,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   named-only kinds and defaults, so a signature with `argument_options` or non-default
   `options` is rejected with `Error::Protocol` rather than silently dropped (see the
   README's Limitations).
+- `FunctionOptions::window_ordering_support` / `with_window_ordering_support` and
+  `WindowOrderSupport` (`Unsupported` / `Optional` / `Required`) (#243): lets a
+  catalog analytic function (or an aggregate with `OVER`) accept or require
+  `OVER (ORDER BY ...)`, which made rank/lag-style functions unusable before. The
+  ABI's `FunctionOptions` handle for it has no constructor, so such a function is
+  built from a serialized `FunctionProto` instead. That message cannot turn off
+  `supports_distinct_modifier` / `supports_where_modifier` /
+  `supports_group_by_modifier` or turn on `hide_supported_signatures`, so those
+  combinations (and a function without `OVER`) return `Error::Protocol`. Non-breaking:
+  `FunctionOptions` is `#[non_exhaustive]` and the default keeps today's behavior.
 - Optional and repeated `SignatureDef` arguments may now be `ARRAY` or `STRUCT`
   (nested too), and `DefaultValue` gains `Date`, `Timestamp`, `Numeric`,
   `BigNumeric`, `Array` and `Struct` (#241). `NUMERIC` / `BIGNUMERIC` defaults are

@@ -405,6 +405,18 @@ goccy/googlesql-wasm exposes, so they are not part of the API:
 
 - `SetDefaultTimeZone` — the ABI has no way to construct a time zone handle
   ([#207](https://github.com/hirosassa/googlesql-rs/issues/207)).
+- `FunctionOptions` / `FunctionSignatureOptions` settings that the ABI accepts but
+  that change nothing analysis can observe, or that cannot be reached:
+  `is_deprecated` (function and signature; it only behaves like `is_hidden`, and
+  deprecation warnings cannot be read because `DeprecationWarnings()` returns no
+  data), `allow_external_usage`, `may_suppress_side_effects`,
+  `module_name_from_import`, `uses_upper_case_sql_name`, the function-level
+  `required_language_features` (not enforced; the signature-level one is exposed),
+  `volatility`, `default_null_handling`, `supports_having_filter_modifier`,
+  `supports_clamped_between_modifier`, a signature's `is_aliased_signature`,
+  collation flags and `rewrite_options`. (`window_ordering_support` *is* exposed
+  as `FunctionOptions::window_ordering_support`; it cannot be combined with turning
+  off the distinct / where / group-by modifiers or with `hide_supported_signatures`.)
 - Lambda arguments, function `Volatility` and host callbacks (for example a
   user-supplied `ConstantEvaluator`) — there is no corresponding ABI entry. Values
   and expressions are never *evaluated*; the analyzer only type-checks them.
