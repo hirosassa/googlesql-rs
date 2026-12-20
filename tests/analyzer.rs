@@ -2696,28 +2696,308 @@ fn cardinalities_must_match_the_argument_count() {
 }
 
 #[test]
-fn non_required_argument_of_a_composite_type_is_rejected() {
+fn non_required_argument_of_a_range_map_or_proto_type_is_rejected() {
+    for ty in [
+        ColumnType::Range(Box::new(ColumnType::Date)),
+        ColumnType::Map(Box::new(ColumnType::String), Box::new(ColumnType::Int64)),
+        ColumnType::Proto("my.Msg".to_owned()),
+    ] {
+        let mut module = Module::new().unwrap();
+        let catalog = Catalog {
+            functions: vec![
+                FunctionDef::new("f").with_signature(
+                    SignatureDef::new([ty.clone()], ColumnType::Int64)
+                        .with_cardinalities([ArgumentCardinality::Optional]),
+                ),
+            ],
+            ..Catalog::default()
+        };
+        // `SELECT 1` never calls `f`, so the failure comes from registering it.
+        let err = module
+            .analyze_statement_in("SELECT 1", &catalog)
+            .unwrap_err();
+        assert!(
+            matches!(&err, Error::Protocol(msg) if msg.contains("range, map or proto")),
+            "{ty:?}: {err:?}",
+        );
+    }
+}
+
+fn int_array() -> ColumnType {
+    ColumnType::Array(Box::new(ColumnType::Int64))
+}
+
+fn struct_a() -> ColumnType {
+    ColumnType::Struct(vec![StructField {
+        name: "a".to_owned(),
+        ty: ColumnType::Int64,
+    }])
+}
+
+#[test]
+fn optional_and_repeated_array_and_struct_arguments_resolve() {
     let mut module = Module::new().unwrap();
     let catalog = Catalog {
         functions: vec![
-            FunctionDef::new("arr").with_signature(
-                SignatureDef::new(
-                    [ColumnType::Array(Box::new(ColumnType::Int64))],
-                    ColumnType::Int64,
-                )
-                .with_cardinalities([ArgumentCardinality::Optional]),
+            FunctionDef::new("oa").with_signature(
+                SignatureDef::new([ColumnType::Int64, int_array()], ColumnType::Int64)
+                    .with_cardinalities([
+                        ArgumentCardinality::Required,
+                        ArgumentCardinality::Optional,
+                    ]),
+            ),
+            FunctionDef::new("ra").with_signature(
+                SignatureDef::new([ColumnType::Int64, int_array()], ColumnType::Int64)
+                    .with_cardinalities([
+                        ArgumentCardinality::Required,
+                        ArgumentCardinality::Repeated,
+                    ]),
+            ),
+            FunctionDef::new("os").with_signature(
+                SignatureDef::new([ColumnType::Int64, struct_a()], ColumnType::Int64)
+                    .with_cardinalities([
+                        ArgumentCardinality::Required,
+                        ArgumentCardinality::Optional,
+                    ]),
+            ),
+            FunctionDef::new("rs").with_signature(
+                SignatureDef::new([ColumnType::Int64, struct_a()], ColumnType::Int64)
+                    .with_cardinalities([
+                        ArgumentCardinality::Required,
+                        ArgumentCardinality::Repeated,
+                    ]),
             ),
         ],
         ..Catalog::default()
     };
-    // `SELECT 1` never calls `arr`, so the failure comes from registering it.
-    let err = module
-        .analyze_statement_in("SELECT 1", &catalog)
-        .unwrap_err();
-    assert!(
-        matches!(&err, Error::Protocol(msg) if msg.contains("scalar or template")),
-        "{err:?}",
+    for sql in [
+        "SELECT oa(1)",
+        "SELECT oa(1, [2, 3])",
+        "SELECT ra(1)",
+        "SELECT ra(1, [2], [3, 4])",
+        "SELECT os(1)",
+        "SELECT os(1, STRUCT(5 AS a))",
+        "SELECT rs(1)",
+        "SELECT rs(1, STRUCT(5), STRUCT(6 AS a))",
+    ] {
+        assert!(module.analyze_statement_in(sql, &catalog).is_ok(), "{sql}");
+    }
+    for sql in ["SELECT oa(1, ['x'])", "SELECT os(1, STRUCT('x' AS a))"] {
+        assert!(module.analyze_statement_in(sql, &catalog).is_err(), "{sql}");
+    }
+}
+
+/// A one-optional-argument catalog whose argument has `ty` and `default`.
+fn default_catalog(ty: impl Into<ArgumentType>, default: DefaultValue) -> Catalog {
+    Catalog {
+        functions: vec![
+            FunctionDef::new("nd").with_signature(
+                SignatureDef::new([ty], ColumnType::Int64)
+                    .with_cardinalities([ArgumentCardinality::Optional])
+                    .with_argument_options([ArgumentOptions {
+                        default: Some(default),
+                        ..named("y")
+                    }]),
+            ),
+        ],
+        ..Catalog::default()
+    }
+}
+
+#[test]
+fn omitted_argument_takes_a_date_timestamp_or_numeric_default() {
+    let mut module = Module::new().unwrap();
+    let cases = [
+        (
+            ColumnType::Date,
+            DefaultValue::Date(18262),
+            LiteralValue::Date(18262),
+        ),
+        (
+            ColumnType::Timestamp,
+            DefaultValue::Timestamp {
+                seconds: 1_577_836_800,
+                nanos: 0,
+            },
+            LiteralValue::Timestamp(1_577_836_800_000_000),
+        ),
+        (
+            ColumnType::Numeric,
+            DefaultValue::Numeric("1.5".to_owned()),
+            LiteralValue::Numeric("1.5".to_owned()),
+        ),
+        (
+            ColumnType::Numeric,
+            DefaultValue::Numeric("-123456.000000001".to_owned()),
+            LiteralValue::Numeric("-123456.000000001".to_owned()),
+        ),
+        (
+            ColumnType::Numeric,
+            DefaultValue::Numeric("0".to_owned()),
+            LiteralValue::Numeric("0".to_owned()),
+        ),
+    ];
+    for (ty, default, expected) in cases {
+        let catalog = default_catalog(ty.clone(), default.clone());
+        assert_eq!(
+            call_literals(&mut module, "SELECT nd()", &catalog),
+            [expected],
+            "{ty:?} {default:?}",
+        );
+    }
+}
+
+#[test]
+fn bignumeric_default_is_accepted_by_the_engine() {
+    // `LiteralValue` has no BIGNUMERIC variant, so only acceptance is observable;
+    // the byte encoding is unit-tested in `decimal.rs`.
+    let mut module = Module::new().unwrap();
+    for text in ["1.5", "-0.00000000000000000000000000000000000001"] {
+        let catalog = default_catalog(
+            ColumnType::BigNumeric,
+            DefaultValue::BigNumeric(text.to_owned()),
+        );
+        assert!(
+            module.analyze_statement_in("SELECT nd()", &catalog).is_ok(),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn omitted_argument_takes_an_array_or_struct_default() {
+    let mut module = Module::new().unwrap();
+    let element = ColumnType::Int64;
+    let catalog = default_catalog(
+        int_array(),
+        DefaultValue::Array {
+            element: element.clone(),
+            values: vec![DefaultValue::Int64(1), DefaultValue::Int64(2)],
+        },
     );
+    assert_eq!(
+        call_literals(&mut module, "SELECT nd()", &catalog),
+        [LiteralValue::Array(vec![
+            LiteralValue::Int64(1),
+            LiteralValue::Int64(2)
+        ])],
+    );
+    let catalog = default_catalog(
+        int_array(),
+        DefaultValue::Array {
+            element,
+            values: vec![],
+        },
+    );
+    assert_eq!(
+        call_literals(&mut module, "SELECT nd()", &catalog),
+        [LiteralValue::Array(vec![])],
+    );
+    let catalog = default_catalog(
+        struct_a(),
+        DefaultValue::Struct(vec![("a".to_owned(), DefaultValue::Int64(5))]),
+    );
+    assert_eq!(
+        call_literals(&mut module, "SELECT nd()", &catalog),
+        [LiteralValue::Struct(vec![(
+            "a".to_owned(),
+            LiteralValue::Int64(5)
+        )])],
+    );
+    // A named call overrides the default.
+    assert_eq!(
+        call_literals(&mut module, "SELECT nd(y => STRUCT(9 AS a))", &catalog).len(),
+        1,
+    );
+}
+
+#[test]
+fn default_of_the_wrong_composite_type_is_rejected() {
+    let mut module = Module::new().unwrap();
+    let catalog = default_catalog(
+        int_array(),
+        DefaultValue::Array {
+            element: ColumnType::String,
+            values: vec![DefaultValue::String("s".to_owned())],
+        },
+    );
+    assert!(matches!(
+        module.analyze_statement_in("SELECT nd()", &catalog),
+        Err(Error::GoogleSql(_))
+    ));
+}
+
+#[test]
+fn malformed_numeric_defaults_are_rejected() {
+    let mut module = Module::new().unwrap();
+    let catalog = default_catalog(ColumnType::Numeric, DefaultValue::Numeric("1".to_owned()));
+    assert!(module.analyze_statement_in("SELECT nd()", &catalog).is_ok());
+    for text in ["", "abc", "1.2.3", "--1", "1e5", "0.0000000001"] {
+        let catalog = default_catalog(ColumnType::Numeric, DefaultValue::Numeric(text.to_owned()));
+        let result = module.analyze_statement_in("SELECT nd()", &catalog);
+        assert!(
+            matches!(result, Err(Error::Protocol(_))),
+            "{text:?}: {result:?}",
+        );
+    }
+    let too_big = "9".repeat(40);
+    let catalog = default_catalog(ColumnType::Numeric, DefaultValue::Numeric(too_big));
+    assert!(
+        module
+            .analyze_statement_in("SELECT nd()", &catalog)
+            .is_err()
+    );
+}
+
+#[test]
+fn template_argument_default_sets_its_type_from_the_default() {
+    let mut module = Module::new().unwrap();
+    let cases = [
+        (
+            ArgumentType::Any(1),
+            DefaultValue::Int64(7),
+            LiteralValue::Int64(7),
+        ),
+        (
+            ArgumentType::Arbitrary,
+            DefaultValue::Int64(7),
+            LiteralValue::Int64(7),
+        ),
+        (
+            ArgumentType::Any(1),
+            DefaultValue::Date(18262),
+            LiteralValue::Date(18262),
+        ),
+        (
+            ArgumentType::Any(1),
+            DefaultValue::Array {
+                element: ColumnType::Int64,
+                values: vec![DefaultValue::Int64(1)],
+            },
+            LiteralValue::Array(vec![LiteralValue::Int64(1)]),
+        ),
+        (
+            ArgumentType::ArrayAny(1),
+            DefaultValue::Array {
+                element: ColumnType::Int64,
+                values: vec![],
+            },
+            LiteralValue::Array(vec![]),
+        ),
+        (
+            ArgumentType::Any(1),
+            DefaultValue::Struct(vec![("a".to_owned(), DefaultValue::String("s".to_owned()))]),
+            LiteralValue::Struct(vec![("a".to_owned(), LiteralValue::String("s".to_owned()))]),
+        ),
+    ];
+    for (ty, default, expected) in cases {
+        let catalog = default_catalog(ty.clone(), default.clone());
+        assert_eq!(
+            call_literals(&mut module, "SELECT nd()", &catalog),
+            [expected],
+            "{ty:?} {default:?}",
+        );
+    }
 }
 
 #[test]

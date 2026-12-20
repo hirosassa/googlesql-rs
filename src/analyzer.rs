@@ -17,6 +17,7 @@
 use std::collections::HashMap;
 
 use crate::builtin_function_names::is_builtin_function_name;
+use crate::decimal;
 use crate::error::{Error, check_error};
 use crate::pb;
 use crate::resolved::{OutputColumn, ResolvedNode, TableRef};
@@ -181,6 +182,7 @@ const FIELD_ARGUMENT_PROTO_NUM_OCCURRENCES: u32 = 4;
 const FIELD_ARGUMENT_OPTIONS_PROTO_CARDINALITY: u32 = 1;
 const FIELD_ARGUMENT_OPTIONS_PROTO_ARGUMENT_NAME: u32 = 11;
 const FIELD_ARGUMENT_OPTIONS_PROTO_DEFAULT_VALUE: u32 = 17;
+const FIELD_ARGUMENT_OPTIONS_PROTO_DEFAULT_VALUE_TYPE: u32 = 18;
 const FIELD_ARGUMENT_OPTIONS_PROTO_NAMED_ARGUMENT_KIND: u32 = 25;
 /// `ValueProto` field numbers of the scalar defaults.
 const FIELD_VALUE_PROTO_INT64: u32 = 2;
@@ -188,7 +190,28 @@ const FIELD_VALUE_PROTO_BOOL: u32 = 5;
 const FIELD_VALUE_PROTO_DOUBLE: u32 = 7;
 const FIELD_VALUE_PROTO_STRING: u32 = 8;
 const FIELD_VALUE_PROTO_BYTES: u32 = 9;
+const FIELD_VALUE_PROTO_DATE: u32 = 10;
+const FIELD_VALUE_PROTO_ARRAY: u32 = 13;
+const FIELD_VALUE_PROTO_STRUCT: u32 = 14;
+const FIELD_VALUE_PROTO_TIMESTAMP: u32 = 16;
+const FIELD_VALUE_PROTO_NUMERIC: u32 = 20;
+const FIELD_VALUE_PROTO_BIGNUMERIC: u32 = 21;
+/// `ValueProto.Array.element` and `ValueProto.Struct.field`.
+const FIELD_VALUE_PROTO_ELEMENT: u32 = 1;
+/// `ValueProto.Timestamp.seconds` and `.nanos`.
+const FIELD_VALUE_PROTO_SECONDS: u32 = 1;
+const FIELD_VALUE_PROTO_NANOS: u32 = 2;
 const FIELD_TYPE_PROTO_KIND: u32 = 1;
+const FIELD_TYPE_PROTO_ARRAY: u32 = 2;
+const FIELD_TYPE_PROTO_STRUCT: u32 = 3;
+/// `ArrayTypeProto.element_type`, `StructTypeProto.field`, and the name/type of a
+/// `StructFieldProto`.
+const FIELD_ARRAY_TYPE_PROTO_ELEMENT: u32 = 1;
+const FIELD_STRUCT_TYPE_PROTO_FIELD: u32 = 1;
+const FIELD_STRUCT_FIELD_PROTO_NAME: u32 = 1;
+const FIELD_STRUCT_FIELD_PROTO_TYPE: u32 = 2;
+const TYPE_KIND_ARRAY: i32 = 16;
+const TYPE_KIND_STRUCT: i32 = 17;
 /// `SignatureArgumentKind::ARG_KIND_EXPR_FIXED` as the serialized proto enum
 /// numbers it. The proto enum is one below the ABI enum used elsewhere in this
 /// file (the ABI has a leading `__INVALID__` entry), so a template's ABI kind
@@ -407,6 +430,53 @@ impl ColumnType {
         })
     }
 
+    /// The serialized `TypeProto`, recursing into array elements and struct
+    /// fields. A range, map or proto type is rejected.
+    fn type_proto(&self) -> Result<Vec<u8>, Error> {
+        if let Some(kind) = self.scalar_type_kind() {
+            return Ok(type_proto(kind));
+        }
+        let mut proto = Vec::new();
+        match self {
+            Self::Array(element) => {
+                pb::append_int32(&mut proto, FIELD_TYPE_PROTO_KIND, TYPE_KIND_ARRAY);
+                let mut array = Vec::new();
+                pb::append_submessage(
+                    &mut array,
+                    FIELD_ARRAY_TYPE_PROTO_ELEMENT,
+                    &element.type_proto()?,
+                );
+                pb::append_submessage(&mut proto, FIELD_TYPE_PROTO_ARRAY, &array);
+            }
+            Self::Struct(fields) => {
+                pb::append_int32(&mut proto, FIELD_TYPE_PROTO_KIND, TYPE_KIND_STRUCT);
+                let mut struct_type = Vec::new();
+                for field in fields {
+                    let mut field_proto = Vec::new();
+                    pb::append_string(&mut field_proto, FIELD_STRUCT_FIELD_PROTO_NAME, &field.name);
+                    pb::append_submessage(
+                        &mut field_proto,
+                        FIELD_STRUCT_FIELD_PROTO_TYPE,
+                        &field.ty.type_proto()?,
+                    );
+                    pb::append_submessage(
+                        &mut struct_type,
+                        FIELD_STRUCT_TYPE_PROTO_FIELD,
+                        &field_proto,
+                    );
+                }
+                pb::append_submessage(&mut proto, FIELD_TYPE_PROTO_STRUCT, &struct_type);
+            }
+            _ => {
+                return Err(Error::Protocol(
+                    "an optional or repeated argument must not be a range, map or proto type"
+                        .to_owned(),
+                ));
+            }
+        }
+        Ok(proto)
+    }
+
     /// The `TypeFactory` getter method id for a scalar type, or `None` for a
     /// constructed type (e.g. [`Array`](Self::Array)) that needs a builder.
     const fn scalar_type_factory_mid(&self) -> Option<i32> {
@@ -594,7 +664,12 @@ impl NamedArgumentKind {
 }
 
 /// The default value of an optional argument, used when a call omits it. The
-/// value's type must be the argument's type.
+/// value's type must be the argument's type; a mismatch is reported as
+/// [`Error::GoogleSql`](crate::Error::GoogleSql) when the signature is used.
+///
+/// On a template argument ([`ArgumentType::Any`] and the like) the default also
+/// fixes the type the argument takes when omitted, so it is derived from the
+/// value (an [`Array`](Self::Array) names its element type for that reason).
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum DefaultValue {
@@ -608,11 +683,35 @@ pub enum DefaultValue {
     String(String),
     /// A `BYTES` default.
     Bytes(Vec<u8>),
+    /// A `DATE` default, as days since 1970-01-01.
+    Date(i32),
+    /// A `TIMESTAMP` default: `seconds` since the Unix epoch plus `nanos`
+    /// nanoseconds.
+    Timestamp {
+        /// Whole seconds since 1970-01-01T00:00:00Z.
+        seconds: i64,
+        /// Nanoseconds within the second.
+        nanos: i32,
+    },
+    /// A `NUMERIC` default as a decimal string (`[+-]digits[.digits]`, at most 9
+    /// fractional digits). Anything else is rejected when the catalog is registered.
+    Numeric(String),
+    /// A `BIGNUMERIC` default as a decimal string (at most 38 fractional digits).
+    BigNumeric(String),
+    /// An `ARRAY<element>` default.
+    Array {
+        /// The element type (needed for an empty array and for template arguments).
+        element: ColumnType,
+        /// The elements, each a default of the element type.
+        values: Vec<Self>,
+    },
+    /// A `STRUCT` default: the fields in order, with their names.
+    Struct(Vec<(String, Self)>),
 }
 
 impl DefaultValue {
     /// The serialized `ValueProto`.
-    fn value_proto(&self) -> Vec<u8> {
+    fn value_proto(&self) -> Result<Vec<u8>, Error> {
         let mut proto = Vec::new();
         match self {
             Self::Int64(v) => pb::append_int64(&mut proto, FIELD_VALUE_PROTO_INT64, *v),
@@ -621,8 +720,74 @@ impl DefaultValue {
             Self::String(v) => pb::append_string(&mut proto, FIELD_VALUE_PROTO_STRING, v),
             // A `bytes` field is length-delimited like a submessage.
             Self::Bytes(v) => pb::append_submessage(&mut proto, FIELD_VALUE_PROTO_BYTES, v),
+            Self::Date(days) => pb::append_int32(&mut proto, FIELD_VALUE_PROTO_DATE, *days),
+            Self::Timestamp { seconds, nanos } => {
+                let mut timestamp = Vec::new();
+                pb::append_int64(&mut timestamp, FIELD_VALUE_PROTO_SECONDS, *seconds);
+                pb::append_int32(&mut timestamp, FIELD_VALUE_PROTO_NANOS, *nanos);
+                pb::append_submessage(&mut proto, FIELD_VALUE_PROTO_TIMESTAMP, &timestamp);
+            }
+            Self::Numeric(text) => pb::append_submessage(
+                &mut proto,
+                FIELD_VALUE_PROTO_NUMERIC,
+                &decimal::encode(text, decimal::NUMERIC_SCALE, decimal::NUMERIC_BYTES)?,
+            ),
+            Self::BigNumeric(text) => pb::append_submessage(
+                &mut proto,
+                FIELD_VALUE_PROTO_BIGNUMERIC,
+                &decimal::encode(text, decimal::BIGNUMERIC_SCALE, decimal::BIGNUMERIC_BYTES)?,
+            ),
+            Self::Array { values, .. } => pb::append_submessage(
+                &mut proto,
+                FIELD_VALUE_PROTO_ARRAY,
+                &Self::elements_proto(values)?,
+            ),
+            Self::Struct(fields) => pb::append_submessage(
+                &mut proto,
+                FIELD_VALUE_PROTO_STRUCT,
+                &Self::elements_proto(fields.iter().map(|(_, value)| value))?,
+            ),
         }
-        proto
+        Ok(proto)
+    }
+
+    /// The serialized `ValueProto.Array` or `ValueProto.Struct`: one
+    /// `ValueProto` per element or field, in order.
+    fn elements_proto<'a>(values: impl IntoIterator<Item = &'a Self>) -> Result<Vec<u8>, Error> {
+        let mut elements = Vec::new();
+        for value in values {
+            pb::append_submessage(
+                &mut elements,
+                FIELD_VALUE_PROTO_ELEMENT,
+                &value.value_proto()?,
+            );
+        }
+        Ok(elements)
+    }
+
+    /// The type of the value, used as `default_value_type` on a template argument.
+    fn column_type(&self) -> ColumnType {
+        match self {
+            Self::Int64(_) => ColumnType::Int64,
+            Self::Bool(_) => ColumnType::Bool,
+            Self::Double(_) => ColumnType::Float64,
+            Self::String(_) => ColumnType::String,
+            Self::Bytes(_) => ColumnType::Bytes,
+            Self::Date(_) => ColumnType::Date,
+            Self::Timestamp { .. } => ColumnType::Timestamp,
+            Self::Numeric(_) => ColumnType::Numeric,
+            Self::BigNumeric(_) => ColumnType::BigNumeric,
+            Self::Array { element, .. } => ColumnType::Array(Box::new(element.clone())),
+            Self::Struct(fields) => ColumnType::Struct(
+                fields
+                    .iter()
+                    .map(|(name, value)| StructField {
+                        name: name.clone(),
+                        ty: value.column_type(),
+                    })
+                    .collect(),
+            ),
+        }
     }
 }
 
@@ -691,9 +856,8 @@ impl SignatureDef {
 
     /// Sets how often each argument may occur, one entry per argument in order.
     /// A length other than the argument count is rejected when the catalog is
-    /// registered. Optional and repeated arguments must be a templated
-    /// [`ArgumentType`] or a scalar [`ColumnType`] (not an array, struct, range,
-    /// map or proto).
+    /// registered. Optional and repeated arguments may be a templated
+    /// [`ArgumentType`] or any [`ColumnType`] but a range, map or proto.
     #[must_use]
     pub fn with_cardinalities(
         mut self,
@@ -1670,10 +1834,15 @@ impl<'a> NameScope<'a> {
 }
 
 /// Serializes the `FunctionArgumentTypeOptionsProto` of one carrier argument.
+///
+/// The engine wants `default_value_type` on a template argument (whose type the
+/// default cannot be read from) and rejects it on a fixed one, so it is derived
+/// from the default only for a template.
 fn argument_options_proto(
+    argument: &ArgumentType,
     cardinality: ArgumentCardinality,
     argument_options: &ArgumentOptions,
-) -> Vec<u8> {
+) -> Result<Vec<u8>, Error> {
     let mut options = Vec::new();
     pb::append_int32(
         &mut options,
@@ -1696,10 +1865,17 @@ fn argument_options_proto(
         pb::append_submessage(
             &mut options,
             FIELD_ARGUMENT_OPTIONS_PROTO_DEFAULT_VALUE,
-            &default.value_proto(),
+            &default.value_proto()?,
         );
+        if !matches!(argument, ArgumentType::Fixed(_)) {
+            pb::append_submessage(
+                &mut options,
+                FIELD_ARGUMENT_OPTIONS_PROTO_DEFAULT_VALUE_TYPE,
+                &default.column_type().type_proto()?,
+            );
+        }
     }
-    options
+    Ok(options)
 }
 
 /// Serializes a `FunctionProto` for a scalar function whose single argument is
@@ -1710,15 +1886,10 @@ fn carrier_function_proto(
     cardinality: ArgumentCardinality,
     argument_options: &ArgumentOptions,
 ) -> Result<Vec<u8>, Error> {
-    let options = argument_options_proto(cardinality, argument_options);
+    let options = argument_options_proto(argument, cardinality, argument_options)?;
     let mut argument_proto = Vec::new();
     match argument {
         ArgumentType::Fixed(ty) => {
-            let type_kind = ty.scalar_type_kind().ok_or_else(|| {
-                Error::Protocol(
-                    "an optional or repeated argument must be a scalar or template type".to_owned(),
-                )
-            })?;
             pb::append_int32(
                 &mut argument_proto,
                 FIELD_ARGUMENT_PROTO_KIND,
@@ -1727,7 +1898,7 @@ fn carrier_function_proto(
             pb::append_submessage(
                 &mut argument_proto,
                 FIELD_ARGUMENT_PROTO_TYPE,
-                &type_proto(type_kind),
+                &ty.type_proto()?,
             );
         }
         template => {
