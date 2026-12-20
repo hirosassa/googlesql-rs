@@ -56,6 +56,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `Module::resolved_tree` failed with `Protocol("string field not found")` on an empty
+  string constant (`SELECT ''`, or a `DefaultValue::String("")` argument default),
+  because proto3 omits an empty string field; it now reads as `""` (#256).
 - A `Module` lost its default maximum language feature set after the first parse:
   later `parse_statement` / `parse_script` / `parse_statements` /
   `parse_script_statements` (and analyses after a parse) rejected gated syntax
