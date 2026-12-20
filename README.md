@@ -234,11 +234,13 @@ let catalog = Catalog {
             .with_kind(FunctionKind::Analytic)
             .with_signature(SignatureDef::new(Vec::<ColumnType>::new(), ColumnType::Int64)),
     ],
-    table_functions: vec![TvfDef {
-        name: "recent_users".to_string(),
-        arguments: vec![TvfArgument::Scalar(ColumnType::Int64)],
-        columns: vec![ColumnDef { name: "id".to_string(), ty: ColumnType::Int64 }],
-    }],
+    table_functions: vec![
+        TvfDef::new(
+            "recent_users",
+            [ColumnDef { name: "id".to_string(), ty: ColumnType::Int64 }],
+        )
+        .with_arguments([TvfArgument::Scalar(ColumnType::Int64)]),
+    ],
     ..Catalog::default()
 };
 
@@ -254,7 +256,10 @@ Optional and repeated arguments are set with `SignatureDef::with_cardinalities`
 (`ArgumentCardinality`). Per-signature details live on `SignatureDef::with_options`
 (`FunctionSignatureOptions`: hidden / internal signatures, signatures gated on a
 language feature). `FunctionDef` and `SignatureDef` are `#[non_exhaustive]`, so
-build them with `new` / `scalar` / `aggregate` and the `with_*` methods.
+build them with `new` / `scalar` / `aggregate` and the `with_*` methods. `TvfDef`
+takes the same optional / repeated / named / default arguments through
+`TvfDef::with_cardinalities` and `TvfDef::with_argument_options`, and is
+`#[non_exhaustive]` too (`TvfDef::new(name, columns).with_arguments(...)`).
 
 A function name must not be a GoogleSQL builtin (`abs`, `count`, `if`, ...) and
 names must be unique within a namespace of one catalog, compared
@@ -414,6 +419,18 @@ goccy/googlesql-wasm exposes, so they are not part of the API:
   defaults are not exposed. A default on a template argument fixes the type it
   takes when omitted, so it is derived from the value. A `BIGNUMERIC` default
   resolves, but `LiteralValue` has no `BIGNUMERIC` variant to read it back.
+- TVF relation arguments cannot be repeated, and `TvfArgument::Relation(schema)`
+  cannot be optional or named. A repeated relation argument aborts the guest in the
+  `FixedOutputSchemaTVF` constructor (a trap that poisons the module), a relation
+  argument with a required schema loses its cardinality when deserialized, and the only
+  setter that could add the schema afterwards
+  (`FunctionArgumentTypeOptions::SetRelationInputSchema`) also aborts the guest. The
+  crate therefore rejects `Repeated` on any relation argument, `Optional` and a name on
+  `Relation(schema)`, and a default on any relation argument with `Error::Protocol`
+  when the catalog is registered. `AnyRelation` can be optional and named, and scalar
+  TVF arguments support optional, repeated, names and defaults. Unblocking
+  `Relation(schema)` needs a fix in the googlesql-wasm layer
+  ([#247](https://github.com/hirosassa/googlesql-rs/issues/247)).
 - `EnableMaximumLanguageFeaturesForDevelopment` is internal to upstream and is
   intentionally not exposed. Without any setting the maximum feature set is enabled.
 

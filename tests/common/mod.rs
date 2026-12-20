@@ -191,11 +191,7 @@ fn constant(name: &str) -> ConstantDef {
 }
 
 fn tvf(name: &str) -> TvfDef {
-    TvfDef {
-        name: name.into(),
-        arguments: vec![],
-        columns: vec![column("a")],
-    }
+    TvfDef::new(name, [column("a")])
 }
 
 fn procedure(name: &str) -> ProcedureDef {
