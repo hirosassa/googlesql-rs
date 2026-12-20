@@ -243,8 +243,15 @@ jobs:
         run: cargo metadata --features native --format-version 1 >/dev/null
 
   native-ffi:
-    name: native-ffi backend (C-ABI cdylib)
-    runs-on: ubuntu-latest
+    name: native-ffi backend (C-ABI cdylib, ${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # `ubuntu-24.04-arm` covers the aarch64-unknown-linux-gnu prebuilt target
+        # (shipped by native-ffi-release.yml) end to end: dev-profile cdylib,
+        # differential test, and the download+verify path.
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
     # `native-ffi` is the default feature, so every main-crate `cargo` step below
     # resolves the cdylib; point them all at the dev-profile build produced in
     # this job. The download-path step unsets this deliberately to exercise the

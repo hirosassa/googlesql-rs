@@ -30,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   at end of input). `GoogleSQL` reports only where an error starts, so the end is
   inferred from the source text. Additive: `Error`, `SqlError` and `ErrorLocation`
   are unchanged, so this is not a breaking change.
+- `aarch64-unknown-linux-gnu` joins the `native-ffi` prebuilt-cdylib targets (built on
+  `ubuntu-24.04-arm` and exercised by the `native-ffi` CI job). Until the next
+  `native-ffi-v*` release is published and pinned, build with `GUEST_FFI_LIB` on that target.
+  Windows (`x86_64-pc-windows-msvc`) was evaluated and is not shipped: the wasm2rs-generated
+  guest uses `std::os::unix` APIs and does not compile with MSVC. x86_64 macOS is not
+  planned (Intel Mac is end of life); use `GUEST_FFI_LIB`.
 - `SignatureDef::with_cardinalities` and `ArgumentCardinality`: mark a signature's
   arguments as required, optional (at most once) or repeated (zero or more times).
   Probing #216 showed the ABI's `NewFunctionArgumentType*` constructors take only a
