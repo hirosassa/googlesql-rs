@@ -103,7 +103,7 @@ pub use analyzer::{
     GraphNodeReferenceDef, GraphNodeTableDef, GraphPropertyDef, LanguageFeature, LanguageVersion,
     NameResolutionMode, NamedArgumentKind, NamedCatalog, NamedType, ProcedureDef, ProductMode,
     PropertyGraphDef, QueryParameter, SignatureDef, StatementKind, StructField, TableDef,
-    TvfArgument, TvfDef,
+    TvfArgument, TvfDef, WindowOrderSupport,
 };
 pub use ast::{AstNode, BinaryOp, BinaryOperator, Literal, SubqueryModifier, UnaryOp};
 pub use error::{Error, ErrorLocation, SqlError, SqlErrorKind};

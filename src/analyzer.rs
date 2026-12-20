@@ -165,6 +165,7 @@ const MID_FREE_FUNCTION_SIGNATURE_OPTIONS: i32 = 21;
 const SVC_FUNCTION: i32 = 637;
 const MID_NEW_FUNCTION: i32 = 2;
 const MID_FUNCTION_DESERIALIZE: i32 = 5;
+const MID_FUNCTION_ADD_SIGNATURE: i32 = 6;
 const MID_FUNCTION_GET_SIGNATURE: i32 = 19;
 const MID_FREE_FUNCTION: i32 = 55;
 
@@ -182,6 +183,18 @@ const FIELD_FUNCTION_PROTO_MODE: u32 = 3;
 const FIELD_FUNCTION_PROTO_SIGNATURE: u32 = 4;
 const FIELD_SIGNATURE_PROTO_ARGUMENT: u32 = 1;
 const FIELD_SIGNATURE_PROTO_RETURN_TYPE: u32 = 2;
+const FIELD_FUNCTION_PROTO_OPTIONS: u32 = 5;
+/// `FunctionOptionsProto` field numbers.
+const FIELD_FUNCTION_OPTIONS_PROTO_SUPPORTS_OVER_CLAUSE: u32 = 1;
+const FIELD_FUNCTION_OPTIONS_PROTO_WINDOW_ORDERING_SUPPORT: u32 = 2;
+const FIELD_FUNCTION_OPTIONS_PROTO_SUPPORTS_WINDOW_FRAMING: u32 = 3;
+const FIELD_FUNCTION_OPTIONS_PROTO_ARGUMENTS_ARE_COERCIBLE: u32 = 4;
+const FIELD_FUNCTION_OPTIONS_PROTO_SQL_NAME: u32 = 7;
+const FIELD_FUNCTION_OPTIONS_PROTO_SUPPORTS_ORDER_BY: u32 = 10;
+const FIELD_FUNCTION_OPTIONS_PROTO_SUPPORTS_LIMIT: u32 = 12;
+const FIELD_FUNCTION_OPTIONS_PROTO_SUPPORTS_NULL_HANDLING_MODIFIER: u32 = 13;
+const FIELD_FUNCTION_OPTIONS_PROTO_SUPPORTS_SAFE_ERROR_MODE: u32 = 14;
+const FIELD_FUNCTION_OPTIONS_PROTO_SUPPORTS_HAVING_MODIFIER: u32 = 15;
 const FIELD_ARGUMENT_PROTO_KIND: u32 = 1;
 const FIELD_ARGUMENT_PROTO_TYPE: u32 = 2;
 const FIELD_ARGUMENT_PROTO_OPTIONS: u32 = 3;
@@ -1108,6 +1121,36 @@ impl FunctionKind {
     }
 }
 
+/// Whether a window function's `OVER` clause may carry `ORDER BY`
+/// (`FunctionEnums::WindowOrderSupport`).
+///
+/// Only meaningful for a function that supports `OVER` (an analytic function, or
+/// an aggregate with [`FunctionOptions::supports_over_clause`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum WindowOrderSupport {
+    /// `OVER (ORDER BY ...)` is rejected.
+    #[default]
+    Unsupported,
+    /// `OVER (ORDER BY ...)` is allowed but not required.
+    Optional,
+    /// `OVER` must have an `ORDER BY` (e.g. `RANK`, `LAG`).
+    Required,
+}
+
+impl WindowOrderSupport {
+    /// The serialized `FunctionEnums::WindowOrderSupport` proto value, which is
+    /// 0-based (the ABI enum is 1-based; mixing them silently reads as
+    /// `Unsupported`).
+    const fn proto_value(self) -> i32 {
+        match self {
+            Self::Unsupported => 0,
+            Self::Optional => 1,
+            Self::Required => 2,
+        }
+    }
+}
+
 /// Optional behavior flags of a [`FunctionDef`] (`GoogleSQL`'s `FunctionOptions`).
 ///
 /// Each flag controls whether the analyzer accepts a call-site construct for
@@ -1119,7 +1162,7 @@ impl FunctionKind {
 /// `GoogleSQL`'s `FunctionOptions` has no observable effect through this crate
 /// (`is_deprecated`, `allow_external_usage`, `arguments_are_coercible`,
 /// `may_suppress_side_effects`, `alias_name`, `required_language_features`, ...)
-/// or needs a host callback (volatility, window ordering support, evaluators).
+/// or needs a host callback (volatility, evaluators).
 ///
 /// # Examples
 ///
@@ -1178,6 +1221,17 @@ pub struct FunctionOptions {
     /// The function name `GoogleSQL` uses in its error messages instead of the
     /// registered name, or `None` to use the registered name. Default `None`.
     pub sql_name: Option<String>,
+    /// Whether the `OVER` clause may or must have `ORDER BY`. Default
+    /// [`Unsupported`](WindowOrderSupport::Unsupported).
+    ///
+    /// The ABI has no way to set this on a `FunctionOptions`, so a function that
+    /// sets it is built through a serialized `FunctionProto` instead. That message
+    /// cannot express the other defaults being changed, so combining it with
+    /// `supports_distinct_modifier`, `supports_where_modifier` or
+    /// `supports_group_by_modifier` set to `false`, or with
+    /// `hide_supported_signatures`, is rejected with [`Error::Protocol`], as is a
+    /// function that does not support `OVER`.
+    pub window_ordering_support: WindowOrderSupport,
 }
 
 impl Default for FunctionOptions {
@@ -1195,6 +1249,7 @@ impl Default for FunctionOptions {
             supports_safe_error_mode: true,
             hide_supported_signatures: false,
             sql_name: None,
+            window_ordering_support: WindowOrderSupport::Unsupported,
         }
     }
 }
@@ -1288,6 +1343,84 @@ impl FunctionOptions {
     pub fn with_sql_name(mut self, name: impl Into<String>) -> Self {
         self.sql_name = Some(name.into());
         self
+    }
+
+    /// Sets [`window_ordering_support`](Self::window_ordering_support).
+    #[must_use]
+    pub const fn with_window_ordering_support(mut self, value: WindowOrderSupport) -> Self {
+        self.window_ordering_support = value;
+        self
+    }
+
+    /// The `FunctionOptionsProto` of a function with a
+    /// [`window_ordering_support`](Self::window_ordering_support). Every field it
+    /// can hold is sent explicitly; the options it cannot hold must be at their
+    /// defaults, or this is an [`Error::Protocol`].
+    fn encode_proto(&self, name: &str, kind: FunctionKind) -> Result<Vec<u8>, Error> {
+        let over = self.supports_over_clause || kind == FunctionKind::Analytic;
+        if !over {
+            return Err(Error::Protocol(format!(
+                "function `{name}` sets window_ordering_support but does not support OVER"
+            )));
+        }
+        let unrepresentable = [
+            (
+                "supports_distinct_modifier",
+                !self.supports_distinct_modifier,
+            ),
+            ("supports_where_modifier", !self.supports_where_modifier),
+            (
+                "supports_group_by_modifier",
+                !self.supports_group_by_modifier,
+            ),
+            ("hide_supported_signatures", self.hide_supported_signatures),
+        ];
+        if let Some((option, _)) = unrepresentable.iter().find(|(_, changed)| *changed) {
+            return Err(Error::Protocol(format!(
+                "function `{name}` combines window_ordering_support with a non-default {option}, which that carrier cannot express"
+            )));
+        }
+        let mut proto = Vec::new();
+        let flags = [
+            (FIELD_FUNCTION_OPTIONS_PROTO_SUPPORTS_OVER_CLAUSE, over),
+            (
+                FIELD_FUNCTION_OPTIONS_PROTO_SUPPORTS_WINDOW_FRAMING,
+                self.supports_window_framing,
+            ),
+            (FIELD_FUNCTION_OPTIONS_PROTO_ARGUMENTS_ARE_COERCIBLE, true),
+            (
+                FIELD_FUNCTION_OPTIONS_PROTO_SUPPORTS_ORDER_BY,
+                self.supports_order_by,
+            ),
+            (
+                FIELD_FUNCTION_OPTIONS_PROTO_SUPPORTS_LIMIT,
+                self.supports_limit,
+            ),
+            (
+                FIELD_FUNCTION_OPTIONS_PROTO_SUPPORTS_NULL_HANDLING_MODIFIER,
+                self.supports_null_handling_modifier,
+            ),
+            (
+                FIELD_FUNCTION_OPTIONS_PROTO_SUPPORTS_SAFE_ERROR_MODE,
+                self.supports_safe_error_mode,
+            ),
+            (
+                FIELD_FUNCTION_OPTIONS_PROTO_SUPPORTS_HAVING_MODIFIER,
+                self.supports_having_modifier,
+            ),
+        ];
+        for (field, value) in flags {
+            pb::append_bool(&mut proto, field, value);
+        }
+        pb::append_int32(
+            &mut proto,
+            FIELD_FUNCTION_OPTIONS_PROTO_WINDOW_ORDERING_SUPPORT,
+            self.window_ordering_support.proto_value(),
+        );
+        if let Some(sql_name) = &self.sql_name {
+            pb::append_string(&mut proto, FIELD_FUNCTION_OPTIONS_PROTO_SQL_NAME, sql_name);
+        }
+        Ok(proto)
     }
 
     /// The wire `FunctionOptions` message. Every flag is sent explicitly: the
@@ -3761,9 +3894,15 @@ impl Module {
             handles.push(handle);
         }
 
-        let handle = self.new_function(function, &signature_ptrs)?;
-        self.register_function(catalog, handle.ptr())?;
-        handles.push(handle);
+        if function.options.window_ordering_support == WindowOrderSupport::Unsupported {
+            let handle = self.new_function(function, &signature_ptrs)?;
+            self.register_function(catalog, handle.ptr())?;
+            handles.push(handle);
+        } else {
+            let ptr =
+                self.new_window_ordered_function(type_factory, function, &signature_ptrs, handles)?;
+            self.register_function(catalog, ptr)?;
+        }
         Ok(())
     }
 
@@ -3814,22 +3953,14 @@ impl Module {
         Ok(argument_ptrs)
     }
 
-    /// Builds an optional or repeated `FunctionArgumentType`. The ABI's argument
-    /// constructors only take an occurrence *count* and `FunctionArgumentTypeOptions`
-    /// has no cardinality setter, so the cardinality is carried in through
-    /// `Function::Deserialize` of a one-argument `FunctionProto`, and the argument
-    /// is read back from that function. The returned pointer is owned by the
-    /// carrier function, which is pushed onto `handles` to keep it alive.
-    fn build_cardinality_argument_type(
+    /// Parses a serialized `FunctionProto` and deserializes it into a `Function`.
+    /// Returns the proto and the function handles; the function is only valid
+    /// while the caller keeps both alive.
+    fn deserialize_function(
         &mut self,
+        function_proto: &[u8],
         type_factory: u64,
-        argument: &ArgumentType,
-        cardinality: ArgumentCardinality,
-        argument_options: &ArgumentOptions,
-        handles: &mut Vec<Handle>,
-    ) -> Result<u64, Error> {
-        let function_proto = carrier_function_proto(argument, cardinality, argument_options)?;
-
+    ) -> Result<(Handle, Handle), Error> {
         let proto = self.acquire_handle(
             SVC_FUNCTION_PROTO,
             MID_NEW_FUNCTION_PROTO,
@@ -3839,7 +3970,7 @@ impl Module {
         )?;
         let mut req = Vec::new();
         pb::append_handle(&mut req, 1, proto.ptr());
-        pb::append_submessage(&mut req, 2, &function_proto);
+        pb::append_submessage(&mut req, 2, function_proto);
         let resp = self.invoke(SVC_MESSAGE_LITE, MID_PARSE_FROM_STRING, &req)?;
         check_error(&resp)?;
         if !pb::read_bool_at_field(&resp, 1)? {
@@ -3858,6 +3989,76 @@ impl Module {
             SVC_FUNCTION,
             MID_FREE_FUNCTION,
         )?;
+        Ok((proto, function))
+    }
+
+    /// Builds a function that sets a
+    /// [`window_ordering_support`](FunctionOptions::window_ordering_support). The
+    /// ABI's `NewFunction` takes the options as a raw proto whose window-ordering
+    /// field is an opaque handle with no constructor, so the function is
+    /// deserialized from a `FunctionProto` (which has the enum) and the signatures
+    /// are then added. Both handles are pushed onto `handles`; the returned
+    /// pointer is the function.
+    fn new_window_ordered_function(
+        &mut self,
+        type_factory: u64,
+        function: &FunctionDef,
+        signatures: &[u64],
+        handles: &mut Vec<Handle>,
+    ) -> Result<u64, Error> {
+        let options = function
+            .options
+            .encode_proto(&function.name, function.kind)?;
+        // The proto `Mode` enum is one below the ABI's (it has no `__INVALID__`).
+        let mode = function
+            .kind
+            .mode()
+            .checked_sub(1)
+            .ok_or_else(|| Error::Protocol("function mode has no proto value".to_owned()))?;
+        let mut function_proto = Vec::new();
+        pb::append_string(
+            &mut function_proto,
+            FIELD_FUNCTION_PROTO_NAME_PATH,
+            &function.name,
+        );
+        pb::append_string(
+            &mut function_proto,
+            FIELD_FUNCTION_PROTO_GROUP,
+            USER_FUNCTION_GROUP,
+        );
+        pb::append_int32(&mut function_proto, FIELD_FUNCTION_PROTO_MODE, mode);
+        pb::append_submessage(&mut function_proto, FIELD_FUNCTION_PROTO_OPTIONS, &options);
+
+        let (proto, handle) = self.deserialize_function(&function_proto, type_factory)?;
+        for &signature in signatures {
+            let mut req = pb::handle_arg(handle.ptr());
+            pb::append_handle(&mut req, 2, signature);
+            let resp = self.invoke(SVC_FUNCTION, MID_FUNCTION_ADD_SIGNATURE, &req)?;
+            check_error(&resp)?;
+        }
+        let ptr = handle.ptr();
+        handles.push(proto);
+        handles.push(handle);
+        Ok(ptr)
+    }
+
+    /// Builds an optional or repeated `FunctionArgumentType`. The ABI's argument
+    /// constructors only take an occurrence *count* and `FunctionArgumentTypeOptions`
+    /// has no cardinality setter, so the cardinality is carried in through
+    /// `Function::Deserialize` of a one-argument `FunctionProto`, and the argument
+    /// is read back from that function. The returned pointer is owned by the
+    /// carrier function, which is pushed onto `handles` to keep it alive.
+    fn build_cardinality_argument_type(
+        &mut self,
+        type_factory: u64,
+        argument: &ArgumentType,
+        cardinality: ArgumentCardinality,
+        argument_options: &ArgumentOptions,
+        handles: &mut Vec<Handle>,
+    ) -> Result<u64, Error> {
+        let function_proto = carrier_function_proto(argument, cardinality, argument_options)?;
+
+        let (proto, function) = self.deserialize_function(&function_proto, type_factory)?;
         let mut req = pb::handle_arg(function.ptr());
         pb::append_int32(&mut req, 2, 0);
         let resp = self.invoke(SVC_FUNCTION, MID_FUNCTION_GET_SIGNATURE, &req)?;
