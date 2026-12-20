@@ -389,6 +389,11 @@ jobs:
       run:
         shell: bash
     steps:
+      # Windows runners default to core.autocrlf=true; wasm2rs parses its own
+      # `wasi_fns.tpl` by line-exact section markers, which CRLF breaks
+      # ("wasi_fns.tpl has no `IovIo files` section"). Check out with LF.
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
       - name: Checkout googlesql-rs
         uses: actions/checkout@v7.0.1
         with:
