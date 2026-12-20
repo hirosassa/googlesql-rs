@@ -425,6 +425,12 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
 
+      # install-action unzips the wasm-tools release, and the Windows runner's
+      # Git Bash has no `unzip`.
+      - name: Install unzip
+        shell: pwsh
+        run: choco install unzip -y --no-progress
+
       - name: Install wasm-tools
         uses: taiki-e/install-action@v2.90.16
         with:
