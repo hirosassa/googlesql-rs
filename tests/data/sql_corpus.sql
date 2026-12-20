@@ -227,3 +227,8 @@ CREATE TABLE IF NOT EXISTS t AS SELECT id FROM users
 CREATE OR REPLACE FUNCTION f() AS (1)
 CREATE MATERIALIZED VIEW mv AS SELECT id FROM users
 CREATE EXTERNAL TABLE e OPTIONS(uri='x')
+SELECT a.id FROM users AS a JOIN orders AS b FULL JOIN items AS c ON b.id = c.id ON a.id = b.id
+SELECT a.id FROM users AS a LEFT JOIN orders AS b JOIN items AS c USING (id) ON a.id = b.id
+SELECT a.id FROM users AS a JOIN orders AS b JOIN items AS c ON b.id = c.id JOIN tags AS d ON c.id = d.id ON a.id = b.id
+SELECT a.id FROM users AS a JOIN (orders AS b JOIN items AS c ON b.id = c.id) ON a.id = b.id
+SELECT id FROM users JOIN orders LEFT JOIN items USING (id) USING (id)

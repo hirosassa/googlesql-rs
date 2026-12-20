@@ -100,6 +100,8 @@ fn formatter_is_idempotent_and_reparsable_on_the_existing_corpus() {
     assert!(accepted >= 100, "only {accepted} corpus statements parsed");
 }
 
+// `qualify` is deliberately absent: a column named QUALIFY is printed as a clause
+// by the upstream formatter and no longer parses (#251).
 fn ident() -> impl Strategy<Value = String> {
     prop::sample::select(vec!["a", "b", "c", "x", "y", "t1", "t2", "col_1"]).prop_map(String::from)
 }
@@ -146,6 +148,43 @@ fn expr() -> impl Strategy<Value = String> {
     })
 }
 
+fn join_kind() -> impl Strategy<Value = &'static str> {
+    prop::sample::select(vec![
+        "JOIN",
+        "INNER JOIN",
+        "LEFT JOIN",
+        "RIGHT JOIN",
+        "FULL JOIN",
+    ])
+}
+
+/// `ON <expr>` or `USING (<col>)`: every join except `CROSS JOIN` needs one.
+fn join_condition() -> impl Strategy<Value = String> {
+    prop_oneof![
+        3 => expr().prop_map(|e| format!("ON {e}")),
+        1 => ident().prop_map(|c| format!("USING ({c})")),
+    ]
+}
+
+/// A join that is the right operand of another one. Its own condition comes
+/// last, so the enclosing join's follows it: `b FULL JOIN c ON x` placed after
+/// `a JOIN` yields `a JOIN b FULL JOIN c ON x ON y`. Nested up to three deep,
+/// and sometimes parenthesized.
+fn right_nested_join() -> impl Strategy<Value = String> {
+    let base = (
+        table_ref_flat(),
+        join_kind(),
+        table_ref_flat(),
+        join_condition(),
+    )
+        .prop_map(|(l, kind, r, cond)| format!("{l} {kind} {r} {cond}"));
+    let chain = base.prop_recursive(2, 6, 1, |inner| {
+        (table_ref_flat(), join_kind(), inner, join_condition())
+            .prop_map(|(l, kind, r, cond)| format!("{l} {kind} {r} {cond}"))
+    });
+    prop_oneof![chain.clone(), chain.prop_map(|j| format!("({j})"))]
+}
+
 fn table_ref() -> impl Strategy<Value = String> {
     let base = (ident(), prop::option::of(ident())).prop_map(|(t, alias)| match alias {
         Some(a) => format!("{t} AS {a}"),
@@ -153,29 +192,21 @@ fn table_ref() -> impl Strategy<Value = String> {
     });
     base.prop_recursive(2, 8, 2, |inner| {
         prop_oneof![
-            // Left-deep only: the right operand is a plain table. A join nested on
-            // the right with its own `ON` loses its parentheses in the formatted
-            // output and no longer parses (upstream formatter bug, see #244).
             (
-                inner,
-                prop::sample::select(vec![
-                    "JOIN",
-                    "INNER JOIN",
-                    "LEFT JOIN",
-                    "RIGHT JOIN",
-                    "FULL JOIN",
-                    "CROSS JOIN",
-                ]),
+                inner.clone(),
+                join_kind(),
                 table_ref_flat(),
-                expr(),
+                join_condition()
             )
-                .prop_map(|(l, kind, r, on)| {
-                    if kind == "CROSS JOIN" {
-                        format!("{l} {kind} {r}")
-                    } else {
-                        format!("{l} {kind} {r} ON {on}")
-                    }
-                }),
+                .prop_map(|(l, kind, r, cond)| format!("{l} {kind} {r} {cond}")),
+            (
+                inner.clone(),
+                join_kind(),
+                right_nested_join(),
+                join_condition()
+            )
+                .prop_map(|(l, kind, r, cond)| format!("{l} {kind} {r} {cond}")),
+            (inner, table_ref_flat()).prop_map(|(l, r)| format!("{l} CROSS JOIN {r}")),
             (select(), ident()).prop_map(|(s, alias)| format!("({s}) AS {alias}")),
         ]
     })
