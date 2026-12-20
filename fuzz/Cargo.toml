@@ -1,0 +1,44 @@
+[package]
+name = "googlesql-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Independent of the main crate's workspace (excluded there) so its nightly-only
+# `libfuzzer-sys` dependency and sanitizer flags never touch normal builds.
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+# `default-features = false` so the engine is chosen by this crate's own features:
+# the published default `native-ffi` cdylib, or `wasmtime` (see README).
+googlesql = { path = "..", default-features = false }
+
+[features]
+default = ["native-ffi"]
+native-ffi = ["googlesql/native-ffi"]
+wasmtime = ["googlesql/wasmtime"]
+
+[[bin]]
+name = "parse_format"
+path = "fuzz_targets/parse_format.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "format_idempotent"
+path = "fuzz_targets/format_idempotent.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "analyze"
+path = "fuzz_targets/analyze.rs"
+test = false
+doc = false
+bench = false

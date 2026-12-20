@@ -40,6 +40,8 @@ on:
       - 'build_helpers.rs'
       - 'native/guest-ffi/**'
       - 'tests/native_ffi.rs'
+      - 'tests/property.rs'
+      - 'tests/data/sql_corpus.sql'
       - 'tests/build_helpers.rs'
       - 'scripts/update-native-ffi-pins.sh'
       - '.github/workflows/native-ffi-release.yml'
@@ -355,6 +357,12 @@ jobs:
       - name: Differential test vs wasmtime (GUEST_FFI_LIB override)
         working-directory: googlesql-rs
         run: cargo test --features wasmtime --test native_ffi
+
+      # The formatter property tests construct `Module::new()`, which resolves to
+      # the native-ffi engine here because `wasmtime` is not enabled.
+      - name: Property tests on the native-ffi engine (GUEST_FFI_LIB override)
+        working-directory: googlesql-rs
+        run: cargo test --test property --test ast
 
       # Exercise the download path build.rs takes for a released consumer: lay the
       # compressed cdylib out as a `file://` Release, pin its checksum, and link

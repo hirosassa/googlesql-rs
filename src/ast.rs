@@ -496,16 +496,16 @@ impl Module {
     fn node_string_value(&mut self, node_ptr: u64) -> Result<String, Error> {
         let resp = self.invoke_handle(SVC_AST_STRING_LITERAL, MID_STRING_VALUE, node_ptr)?;
         check_error(&resp)?;
-        pb::read_string_at_field(&resp, 1)?
-            .ok_or_else(|| Error::Protocol("string literal value not found".into()))
+        // proto3 omits an empty string field, so absence means `''`.
+        Ok(pb::read_string_at_field(&resp, 1)?.unwrap_or_default())
     }
 
     /// Returns the decoded value of an `ASTBytesLiteral` node (unquoted, unescaped).
     fn node_bytes_value(&mut self, node_ptr: u64) -> Result<Vec<u8>, Error> {
         let resp = self.invoke_handle(SVC_AST_BYTES_LITERAL, MID_BYTES_VALUE, node_ptr)?;
         check_error(&resp)?;
-        pb::read_bytes_at_field(&resp, 1)?
-            .ok_or_else(|| Error::Protocol("bytes literal value not found".into()))
+        // proto3 omits an empty bytes field, so absence means `b''`.
+        Ok(pb::read_bytes_at_field(&resp, 1)?.unwrap_or_default())
     }
 
     /// Returns the type name of the node (with the `googlesql::` prefix stripped).
