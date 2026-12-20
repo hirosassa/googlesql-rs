@@ -2695,10 +2695,12 @@ fn cardinalities_must_match_the_argument_count() {
             )],
             ..Catalog::default()
         };
+    let err = module
+        .analyze_statement_in("SELECT bad(1)", &catalog)
+        .unwrap_err();
     assert!(
-        module
-            .analyze_statement_in("SELECT bad(1)", &catalog)
-            .is_err()
+        matches!(&err, Error::Protocol(msg) if msg.contains("1 arguments but 2 cardinalities")),
+        "{err:?}"
     );
 }
 
@@ -3038,7 +3040,14 @@ fn function_without_signatures_is_rejected() {
         functions: vec![FunctionDef::new("empty")],
         ..Catalog::default()
     };
-    assert!(module.analyze_statement_in("SELECT 1", &catalog).is_err());
+    // `SELECT 1` never calls `empty`, so the rejection comes from registering it.
+    let err = module
+        .analyze_statement_in("SELECT 1", &catalog)
+        .unwrap_err();
+    assert!(
+        matches!(&err, Error::Protocol(msg) if msg.contains("`empty` has no signatures")),
+        "{err:?}"
+    );
 }
 
 /// Output column type names of `sql` under a catalog holding only `function`.
