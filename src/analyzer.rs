@@ -1627,15 +1627,59 @@ impl TvfDef {
 /// analysis.
 ///
 /// Registering it lets a `CALL my_proc(1)` statement resolve, type-checking each
-/// call argument against [`arguments`](Self::arguments). A procedure has no
+/// call argument against the [`signature`](Self::signature). A procedure has no
 /// expression result — it is invoked by `CALL`, not referenced in a query.
+///
+/// The signature's argument types, cardinalities (optional / repeated) and
+/// template types are enforced. Its **return type is ignored** (a procedure
+/// returns nothing). `CALL` also ignores argument names, named-only kinds and
+/// default values, so a signature that sets
+/// [`argument_options`](SignatureDef::argument_options) or
+/// [`options`](SignatureDef::options) is rejected with [`Error::Protocol`] when
+/// the catalog is registered, instead of being silently dropped.
+///
+/// Marked `#[non_exhaustive]` so new options can be added without breaking
+/// callers; build it with [`ProcedureDef::new`] and
+/// [`with_signature`](Self::with_signature).
+///
+/// ```
+/// use googlesql::{ArgumentCardinality, ColumnType, ProcedureDef, SignatureDef};
+///
+/// // CALL my_proc(id INT64 [, note STRING])
+/// let my_proc = ProcedureDef::new("my_proc").with_signature(
+///     SignatureDef::new([ColumnType::Int64, ColumnType::String], ColumnType::Int64)
+///         .with_cardinalities([ArgumentCardinality::Required, ArgumentCardinality::Optional]),
+/// );
+/// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ProcedureDef {
     /// The procedure name as invoked by `CALL`.
     pub name: String,
-    /// The argument types, in order; each `CALL` argument is checked against
-    /// these. Empty for a procedure called as `CALL my_proc()`.
-    pub arguments: Vec<ColumnType>,
+    /// The argument list each `CALL` is checked against. Defaults to no
+    /// arguments (`CALL my_proc()`). Set it with
+    /// [`with_signature`](Self::with_signature).
+    pub signature: SignatureDef,
+}
+
+impl ProcedureDef {
+    /// A procedure named `name` taking no arguments; give it arguments with
+    /// [`with_signature`](Self::with_signature).
+    #[must_use]
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            signature: SignatureDef::new(Vec::<ColumnType>::new(), ColumnType::Int64),
+        }
+    }
+
+    /// Sets the argument list. Only its arguments and cardinalities matter; see
+    /// the type docs for what is ignored or rejected.
+    #[must_use]
+    pub fn with_signature(mut self, signature: SignatureDef) -> Self {
+        self.signature = signature;
+        self
+    }
 }
 
 /// A single value of a user-defined [`EnumDef`]: its name and integer number.
@@ -3884,26 +3928,6 @@ impl Module {
         )
     }
 
-    /// Wraps each type in `arguments` in a `FunctionArgumentType`, returning the
-    /// resulting handles' raw pointers in order for a `FunctionSignature`. Every
-    /// created handle is pushed onto `handles` so it outlives the analysis: the
-    /// signature references these argument types by raw pointer and must not see
-    /// them freed.
-    fn build_argument_types(
-        &mut self,
-        type_factory: u64,
-        arguments: &[ArgumentType],
-        handles: &mut Vec<Handle>,
-    ) -> Result<Vec<u64>, Error> {
-        let mut argument_ptrs = Vec::with_capacity(arguments.len());
-        for argument in arguments {
-            let argument_arg = self.build_argument_type(type_factory, argument)?;
-            argument_ptrs.push(argument_arg.ptr());
-            handles.push(argument_arg);
-        }
-        Ok(argument_ptrs)
-    }
-
     /// Builds a `FunctionSignature` from a result and argument `FunctionArgumentType`s.
     fn new_function_signature(
         &mut self,
@@ -4049,7 +4073,8 @@ impl Module {
     /// Builds a `Procedure` from `procedure` and registers it under its name in
     /// `catalog`. A procedure carries a `FunctionSignature` like a function; it
     /// has no expression result, so the signature's result type is an
-    /// unused `INT64` placeholder and only the argument types are meaningful.
+    /// unused `INT64` placeholder and only the arguments (types and cardinalities) are
+    /// meaningful.
     fn add_procedure(
         &mut self,
         catalog: u64,
@@ -4060,13 +4085,27 @@ impl Module {
         let result_type = self.build_column_type(type_factory, &ColumnType::Int64)?;
         let result_arg = self.new_function_argument_type(result_type)?;
 
-        let arguments: Vec<ArgumentType> = procedure
-            .arguments
+        // `CALL` resolves positionally and drops names, named kinds and defaults, so
+        // reject them rather than let the caller believe they take effect.
+        if procedure
+            .signature
+            .argument_options
             .iter()
-            .cloned()
-            .map(ArgumentType::Fixed)
-            .collect();
-        let argument_ptrs = self.build_argument_types(type_factory, &arguments, handles)?;
+            .any(|options| !options.is_empty())
+        {
+            return Err(Error::Protocol(format!(
+                "procedure `{}` has argument names or defaults, which CALL ignores",
+                procedure.name
+            )));
+        }
+        if !procedure.signature.options.is_default() {
+            return Err(Error::Protocol(format!(
+                "procedure `{}` has signature options, which CALL ignores",
+                procedure.name
+            )));
+        }
+        let argument_ptrs =
+            self.build_signature_arguments(type_factory, &procedure.signature, handles)?;
 
         let signature = self.new_function_signature(result_arg.ptr(), &argument_ptrs)?;
         let handle = self.new_procedure(&procedure.name, signature.ptr())?;

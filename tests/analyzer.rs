@@ -17,11 +17,11 @@ mod common;
 use googlesql::{
     ArgumentCardinality, ArgumentOptions, ArgumentType, Catalog, ColumnDef, ColumnType,
     ConstantDef, ConstantValue, DefaultValue, EnumDef, EnumValue, Error, ErrorMessageMode,
-    FunctionDef, GraphEdgeTableDef, GraphLabelDef, GraphNodeReferenceDef, GraphNodeTableDef,
-    GraphPropertyDef, LanguageFeature, LanguageVersion, LiteralValue, Module, NameResolutionMode,
-    NamedArgumentKind, NamedCatalog, NamedType, ProcedureDef, ProductMode, PropertyGraphDef,
-    QueryParameter, ResolvedNode, SignatureDef, StatementKind, StructField, TableDef, TvfArgument,
-    TvfDef,
+    FunctionDef, FunctionSignatureOptions, GraphEdgeTableDef, GraphLabelDef, GraphNodeReferenceDef,
+    GraphNodeTableDef, GraphPropertyDef, LanguageFeature, LanguageVersion, LiteralValue, Module,
+    NameResolutionMode, NamedArgumentKind, NamedCatalog, NamedType, ProcedureDef, ProductMode,
+    PropertyGraphDef, QueryParameter, ResolvedNode, SignatureDef, StatementKind, StructField,
+    TableDef, TvfArgument, TvfDef,
 };
 
 #[test]
@@ -1230,10 +1230,10 @@ fn analyzes_a_call_to_a_registered_procedure() {
     // A procedure taking one INT64 argument; CALL with a matching argument
     // resolves against it.
     let catalog = Catalog {
-        procedures: vec![ProcedureDef {
-            name: "my_proc".to_string(),
-            arguments: vec![ColumnType::Int64],
-        }],
+        procedures: vec![
+            ProcedureDef::new("my_proc")
+                .with_signature(SignatureDef::new([ColumnType::Int64], ColumnType::Int64)),
+        ],
         ..Catalog::default()
     };
 
@@ -1250,10 +1250,10 @@ fn procedure_call_type_checks_its_argument() {
 
     // The procedure expects INT64; calling it with a STRING fails type checking.
     let catalog = Catalog {
-        procedures: vec![ProcedureDef {
-            name: "my_proc".to_string(),
-            arguments: vec![ColumnType::Int64],
-        }],
+        procedures: vec![
+            ProcedureDef::new("my_proc")
+                .with_signature(SignatureDef::new([ColumnType::Int64], ColumnType::Int64)),
+        ],
         ..Catalog::default()
     };
 
@@ -3971,4 +3971,94 @@ fn tvf_rejects_inconsistent_argument_metadata() {
             "expected a Protocol error, got: {result:?}"
         );
     }
+}
+
+fn procedure_catalog(signature: SignatureDef) -> Catalog {
+    Catalog {
+        procedures: vec![ProcedureDef::new("p").with_signature(signature)],
+        ..Catalog::default()
+    }
+}
+
+#[test]
+fn procedure_optional_argument_may_be_omitted() {
+    let mut module = Module::new().unwrap();
+    let catalog = procedure_catalog(
+        SignatureDef::new([ColumnType::Int64, ColumnType::Int64], ColumnType::Int64)
+            .with_cardinalities([ArgumentCardinality::Required, ArgumentCardinality::Optional]),
+    );
+
+    assert_resolves(&mut module, "CALL p(1)", &catalog);
+    assert_resolves(&mut module, "CALL p(1, 2)", &catalog);
+    assert_rejected(&mut module, "CALL p(1, 2, 3)", &catalog);
+    assert_rejected(&mut module, "CALL p()", &catalog);
+}
+
+#[test]
+fn procedure_repeated_argument_takes_any_number_of_values() {
+    let mut module = Module::new().unwrap();
+    let catalog = procedure_catalog(
+        SignatureDef::new([ColumnType::Int64, ColumnType::Int64], ColumnType::Int64)
+            .with_cardinalities([ArgumentCardinality::Required, ArgumentCardinality::Repeated]),
+    );
+
+    assert_resolves(&mut module, "CALL p(1)", &catalog);
+    assert_resolves(&mut module, "CALL p(1, 2, 3)", &catalog);
+    assert_rejected(&mut module, "CALL p()", &catalog);
+}
+
+#[test]
+fn procedure_template_argument_binds_per_call() {
+    let mut module = Module::new().unwrap();
+    let catalog = procedure_catalog(SignatureDef::new(
+        [ArgumentType::ArrayAny(1)],
+        ColumnType::Int64,
+    ));
+
+    assert_resolves(&mut module, "CALL p([1, 2])", &catalog);
+    assert_rejected(&mut module, "CALL p(1)", &catalog);
+}
+
+#[test]
+fn procedure_ignores_the_signature_return_type() {
+    let mut module = Module::new().unwrap();
+    let catalog = procedure_catalog(SignatureDef::new([ColumnType::Int64], ColumnType::String));
+
+    assert_resolves(&mut module, "CALL p(1)", &catalog);
+}
+
+#[test]
+fn procedure_rejects_what_call_would_silently_ignore() {
+    let mut module = Module::new().unwrap();
+    let invalid = [
+        SignatureDef::new([ColumnType::Int64], ColumnType::Int64)
+            .with_argument_options([named("x")]),
+        SignatureDef::new([ColumnType::Int64], ColumnType::Int64)
+            .with_cardinalities([ArgumentCardinality::Optional])
+            .with_argument_options([ArgumentOptions {
+                default: Some(DefaultValue::Int64(1)),
+                ..ArgumentOptions::default()
+            }]),
+        SignatureDef::new([ColumnType::Int64], ColumnType::Int64)
+            .with_options(FunctionSignatureOptions::new().with_is_hidden(true)),
+    ];
+    for signature in invalid {
+        let result = module.analyze_statement_in("CALL p(1)", &procedure_catalog(signature));
+        assert!(
+            matches!(result, Err(Error::Protocol(_))),
+            "expected a Protocol error, got: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn procedure_without_a_signature_takes_no_arguments() {
+    let mut module = Module::new().unwrap();
+    let catalog = Catalog {
+        procedures: vec![ProcedureDef::new("p")],
+        ..Catalog::default()
+    };
+
+    assert_resolves(&mut module, "CALL p()", &catalog);
+    assert_rejected(&mut module, "CALL p(1)", &catalog);
 }

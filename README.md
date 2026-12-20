@@ -431,6 +431,15 @@ goccy/googlesql-wasm exposes, so they are not part of the API:
   TVF arguments support optional, repeated, names and defaults. Unblocking
   `Relation(schema)` needs a fix in the googlesql-wasm layer
   ([#247](https://github.com/hirosassa/googlesql-rs/issues/247)).
+- Procedure arguments take a `SignatureDef` (`ProcedureDef::with_signature`): types,
+  optional / repeated cardinality and templates are enforced, and the return type is
+  ignored. `CALL` resolves arguments positionally: the engine ignores argument names
+  (including `name => value` syntax and unknown names), named-only kinds and default
+  values, and does not fill omitted optional arguments into the resolved tree. The crate
+  rejects a procedure signature that sets them, or any non-default
+  `FunctionSignatureOptions`, with `Error::Protocol`. Use a
+  `FunctionDef` if you need named or default arguments
+  ([#240](https://github.com/hirosassa/googlesql-rs/issues/240)).
 - `EnableMaximumLanguageFeaturesForDevelopment` is internal to upstream and is
   intentionally not exposed. Without any setting the maximum feature set is enabled.
 
