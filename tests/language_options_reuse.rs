@@ -7,6 +7,7 @@
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
+    clippy::panic,
     reason = "test code: a failed setup step should surface as a panic"
 )]
 
@@ -136,6 +137,5 @@ fn qualify_identifier_reparses_after_other_parses() {
         m.parse_statement(PIPE).unwrap();
         m.parse_statement(&formatted)
             .unwrap_or_else(|e| panic!("{name} reparse {formatted:?}: {e}"));
-        eprintln!("{name}: {formatted:?}");
     }
 }
