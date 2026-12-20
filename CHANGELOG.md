@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **BREAKING:** `ProcedureDef` is now `#[non_exhaustive]` and holds a
+  `signature: SignatureDef` instead of `arguments: Vec<ColumnType>`, so it can no longer
+  be built with a struct literal (#240). Same approach as `FunctionDef` (#212) and
+  `TvfDef` (#242). Migrate:
+
+  ```rust
+  // before
+  ProcedureDef { name: "my_proc".into(), arguments: vec![ColumnType::Int64] }
+
+  // after (the return type is ignored for a procedure)
+  ProcedureDef::new("my_proc")
+      .with_signature(SignatureDef::new([ColumnType::Int64], ColumnType::Int64))
+  ```
+
 - **BREAKING:** `TvfDef` is now `#[non_exhaustive]`, so it can no longer be built with a
   struct literal (#242). Same approach as `FunctionDef` (#212): it lets TVF argument
   options land without breaking callers again. Migrate:
@@ -48,6 +62,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ProcedureDef::with_signature` accepts a `SignatureDef` (#240): `CALL` arguments may now
+  be optional or repeated (`SignatureDef::with_cardinalities`) and templated
+  (`ArgumentType`), through the same signature builder as functions. The signature's
+  return type is ignored. `CALL` resolves arguments positionally and ignores names,
+  named-only kinds and defaults, so a signature with `argument_options` or non-default
+  `options` is rejected with `Error::Protocol` rather than silently dropped (see the
+  README's Limitations).
 - Optional and repeated `SignatureDef` arguments may now be `ARRAY` or `STRUCT`
   (nested too), and `DefaultValue` gains `Date`, `Timestamp`, `Numeric`,
   `BigNumeric`, `Array` and `Struct` (#241). `NUMERIC` / `BIGNUMERIC` defaults are

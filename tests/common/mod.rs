@@ -195,10 +195,7 @@ fn tvf(name: &str) -> TvfDef {
 }
 
 fn procedure(name: &str) -> ProcedureDef {
-    ProcedureDef {
-        name: name.into(),
-        arguments: vec![],
-    }
+    ProcedureDef::new(name)
 }
 
 fn named_type(name: &str) -> NamedType {
