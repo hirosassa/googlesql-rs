@@ -1,7 +1,7 @@
 //! Pins the formatter's current (wrong) output for a column named `QUALIFY`.
 //!
 //! `QUALIFY` is a non-reserved keyword, so `SELECT 1, QUALIFY W` parses as two select
-//! items (`1`, and column `QUALIFY` aliased `W`). GoogleSQL's own unparser prints the
+//! items (`1`, and column `QUALIFY` aliased `W`). the upstream engine's own unparser prints the
 //! second item as a `QUALIFY` clause, dropping the comma. The output still parses, but
 //! as a different statement (a `QUALIFY` clause), so the meaning changes silently.
 //! See <https://github.com/hirosassa/googlesql-rs/issues/251>.
