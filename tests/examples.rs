@@ -14,19 +14,64 @@
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
+use std::sync::Once;
 
 /// Locates a built example by walking up from the test executable.
 ///
 /// Final artifacts land in `<target>/<profile>/examples/`, but depending on
 /// cargo's layout the test executable itself may sit in `deps/` or under a
 /// separate build dir, so search every ancestor rather than assume a depth.
-fn example_path(name: &str) -> PathBuf {
+fn find_example(name: &str) -> Option<PathBuf> {
     let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     let exe = std::env::current_exe().unwrap();
     exe.ancestors()
         .map(|dir| dir.join("examples").join(&file))
         .find(|candidate| candidate.is_file())
-        .unwrap_or_else(|| panic!("example `{name}` not found; run `cargo build --examples` first"))
+}
+
+/// Builds the examples when the test run did not (`cargo llvm-cov` builds only
+/// test targets, and into its own target dir). The nested cargo uses the
+/// outer run's target dir and inherits its `RUSTFLAGS`, so it reuses the already
+/// compiled dependencies and the examples land where `find_example` looks.
+fn build_examples() {
+    static BUILT: Once = Once::new();
+    BUILT.call_once(|| {
+        let mut cmd = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+        cmd.args(["build", "--examples", "--no-default-features"]);
+        // `cargo llvm-cov` passes its target dir as a CLI flag rather than an
+        // env var, so the nested build must be pointed at it explicitly: it is
+        // the ancestor of this executable marked with `CACHEDIR.TAG`.
+        let exe = std::env::current_exe().unwrap();
+        if let Some(target) = exe.ancestors().find(|d| d.join("CACHEDIR.TAG").is_file()) {
+            cmd.arg("--target-dir").arg(target);
+        }
+        // Match the test profile so the examples land beside the test artifacts
+        // (`--release` builds have debug assertions off).
+        if !cfg!(debug_assertions) {
+            cmd.arg("--release");
+        }
+        let features: Vec<&str> = [
+            (cfg!(feature = "wasmtime"), "wasmtime"),
+            (cfg!(feature = "native"), "native"),
+            (cfg!(feature = "native-ffi"), "native-ffi"),
+        ]
+        .into_iter()
+        .filter_map(|(on, name)| on.then_some(name))
+        .collect();
+        cmd.args(["--features", &features.join(",")]);
+        assert!(
+            cmd.status().unwrap().success(),
+            "cargo build --examples failed"
+        );
+    });
+}
+
+fn example_path(name: &str) -> PathBuf {
+    if let Some(path) = find_example(name) {
+        return path;
+    }
+    build_examples();
+    find_example(name).unwrap_or_else(|| panic!("example `{name}` not found after building"))
 }
 
 fn run(name: &str, args: &[&str], stdin: &str) -> Output {
