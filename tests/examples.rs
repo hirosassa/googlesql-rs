@@ -213,3 +213,34 @@ fn lineage_does_not_blame_where_columns_on_a_renamed_output() {
     let text = stdout(&out);
     assert!(!text.contains("users.id"), "{text}");
 }
+
+#[test]
+fn error_location_example_reports_the_token_of_an_unresolved_name() {
+    let out = run("error_location", &[], "");
+    assert!(out.status.success());
+    let text = stdout(&out);
+    assert!(text.contains("at      : line 1, column 8"), "{text}");
+    assert!(text.contains("offset  : Some(7)"), "{text}");
+    assert!(
+        text.contains("token   : missing_col (bytes 7..18)"),
+        "{text}"
+    );
+}
+
+#[test]
+fn output_columns_example_prints_aliases_and_types() {
+    let out = run("output_columns", &[], "");
+    assert!(out.status.success());
+    let text = stdout(&out);
+    assert!(text.contains("id : INT64"), "{text}");
+    assert!(text.contains("full_name : STRING"), "{text}");
+}
+
+#[test]
+fn referenced_tables_example_lists_columns_per_table() {
+    let out = run("referenced_tables", &[], "");
+    assert!(out.status.success());
+    let text = stdout(&out);
+    assert!(text.contains("users reads: id, name"), "{text}");
+    assert!(text.contains("orders reads: user_id, amount"), "{text}");
+}
