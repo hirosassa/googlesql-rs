@@ -21,9 +21,9 @@
 # When any input moves, regenerate, update CONTENT_SHA256 (and RELEASE_TAG /
 # TARBALL_URL), and republish with .github/workflows/release-native-guest.yaml.
 WASM_VERSION=v0.4.0
-WASM2RS_REF=faa86b90749b3fb9a664ecf79cd371d51e7310a0
+WASM2RS_REF=dfd6a5e2677c141609b721cb9063498661d7f200
 CALL_DEPTH_LIMIT=1800
-CONTENT_SHA256=2b869a612916aa6e14bf83d7a59dc40aa56289490e311813cec8e6bdeac00c1d
+CONTENT_SHA256=5340d7aa4ed49c5f680086bfae5c1206c2d99cb1a0c3adcb6c23c0e46f335739
 RELEASE_TAG=native-guest-v0.4.0-faa86b9-d1800
 TARBALL_NAME=native-guest.tar.gz
 TARBALL_URL=https://github.com/hirosassa/googlesql-rs/releases/download/native-guest-v0.4.0-faa86b9-d1800/native-guest.tar.gz

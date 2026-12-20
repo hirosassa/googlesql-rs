@@ -54,7 +54,7 @@ env:
   CARGO_TERM_COLOR: always
   # The wasm2rs revision to transpile with, pinned to a release commit so the generator output is reproducible;
   # bump it (and scripts/native-guest.lock) together when moving wasm2rs.
-  WASM2RS_REF: faa86b90749b3fb9a664ecf79cd371d51e7310a0 # v0.7.0
+  WASM2RS_REF: dfd6a5e2677c141609b721cb9063498661d7f200 # main @ #579 (Windows-compilable WASI shims)
   # The fetch step writes the pinned wasm here; every cargo step reads it so the
   # native dispatch and the wasmtime engine compare the identical module.
   GOOGLESQL_WASM: /tmp/googlesql.wasm
@@ -388,3 +388,102 @@ jobs:
           echo "${host} ${sha}" | scripts/update-native-ffi-pins.sh "$tag"
           env -u GUEST_FFI_LIB GUEST_FFI_URL_BASE="file://$rel" \
             cargo test --features wasmtime --test native_ffi
+
+  # Spike for issue #239: can the generated guest build as a release cdylib on
+  # Windows, and does `Module::new()` survive wasm2rs' Windows WASI shims
+  # (random_get is a known EIO there, wasm2rs#580)? Measures time and peak rustc
+  # memory, records the import-library naming, then smoke-tests the DLL.
+  native-ffi-windows:
+    name: native-ffi backend (Windows, release cdylib)
+    runs-on: windows-latest
+    timeout-minutes: 180
+    env:
+      GUEST_FFI_LIB: ${{ github.workspace }}\googlesql-rs\native\guest-ffi\target\release
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # wasm2rs cannot parse `wasi_fns.tpl` with CRLF line endings.
+      - name: Keep LF line endings
+        shell: bash
+        run: git config --global core.autocrlf false
+
+      - name: Checkout googlesql-rs
+        uses: actions/checkout@v7.0.1
+        with:
+          path: googlesql-rs
+
+      - name: Checkout wasm2rs
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: hirosassa/wasm2rs
+          ref: ${{ env.WASM2RS_REF }}
+          path: wasm2rs
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Install wasm-tools
+        uses: taiki-e/install-action@v2.90.16
+        with:
+          tool: wasm-tools
+
+      - name: Fetch the pinned googlesql.wasm
+        working-directory: googlesql-rs
+        run: |
+          set -euo pipefail
+          url=$(grep -oE 'https://github\.com/goccy/[^"]+\.wasm' build.rs | head -1)
+          sha=$(grep -oE '[0-9a-f]{64}' build.rs | head -1)
+          curl -fsSL --retry 3 "$url" -o "$RUNNER_TEMP/googlesql.wasm"
+          echo "${sha}  $RUNNER_TEMP/googlesql.wasm" | sha256sum -c -
+
+      - name: Generate the native guest crate and dispatch table
+        working-directory: googlesql-rs
+        env:
+          GOOGLESQL_WASM: ${{ runner.temp }}/googlesql.wasm
+          WASM2RS_DIR: ${{ github.workspace }}/wasm2rs
+        run: scripts/gen-native-guest.sh
+
+      - name: Verify the generated tree reproduces the pinned digest
+        working-directory: googlesql-rs
+        run: |
+          set -euo pipefail
+          # shellcheck source=/dev/null
+          source scripts/native-guest.lock
+          actual=$(scripts/native-guest-digest.sh)
+          echo "content digest: $actual"
+          [[ "$actual" == "$CONTENT_SHA256" ]]
+
+      - name: Sample peak rustc memory in the background
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'rustc-mem.txt'
+          Set-Content $log '0'
+          Start-Process pwsh -WindowStyle Hidden -ArgumentList '-NoProfile','-Command',"`$max=0; while(`$true){ `$p=(Get-Process rustc,rustc.exe -ErrorAction SilentlyContinue | Measure-Object PeakWorkingSet64 -Maximum).Maximum; if(`$p -gt `$max){`$max=`$p; Set-Content '$log' ([math]::Round(`$max/1MB))}; Start-Sleep 3 }"
+
+      - name: Build the guest-ffi cdylib (release)
+        working-directory: googlesql-rs
+        run: cargo build --release --manifest-path native/guest-ffi/Cargo.toml
+
+      - name: Report build artifacts, import-library naming and peak memory
+        if: always()
+        working-directory: googlesql-rs
+        run: |
+          echo "peak rustc working set (MB): $(cat "$RUNNER_TEMP/rustc-mem.txt")"
+          ls -la native/guest-ffi/target/release/ | grep -E 'guest_ffi|\.dll|\.lib|\.exp' || true
+          sha256sum native/guest-ffi/target/release/guest_ffi.dll
+
+      - name: Make the DLL discoverable at test time
+        run: echo "$GUEST_FFI_LIB" >>"$GITHUB_PATH"
+
+      - name: Smoke test - Module::new, parse, format (examples/format.rs)
+        if: always()
+        working-directory: googlesql-rs
+        run: cargo run --example format
+
+      - name: Differential test vs wasmtime
+        if: always()
+        working-directory: googlesql-rs
+        run: cargo test --features wasmtime --test native_ffi --test language_options_reuse
