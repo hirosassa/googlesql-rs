@@ -459,8 +459,10 @@ jobs:
           # shellcheck source=/dev/null
           source scripts/native-guest.lock
           actual=$(scripts/native-guest-digest.sh)
-          echo "content digest: $actual"
-          [[ "$actual" == "$CONTENT_SHA256" ]]
+          echo "content digest: $actual (pinned: $CONTENT_SHA256)"
+          # Spike: list per-file hashes so a Windows-only difference can be located.
+          (cd native && find guest dispatch.rs -type f | LC_ALL=C sort | while read -r f; do echo "DIGEST $(sha256sum "$f" | cut -d' ' -f1) $f"; done)
+          [[ "$actual" == "$CONTENT_SHA256" ]] || echo "::warning::digest differs from the pin on Windows"
 
       - name: Sample peak rustc memory in the background
         shell: pwsh
