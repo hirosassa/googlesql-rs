@@ -444,6 +444,9 @@ jobs:
           sha=$(grep -oE '[0-9a-f]{64}' build.rs | head -1)
           curl -fsSL --retry 3 "$url" -o "$RUNNER_TEMP/googlesql.wasm"
           echo "${sha}  $RUNNER_TEMP/googlesql.wasm" | sha256sum -c -
+          # The workflow-level GOOGLESQL_WASM (/tmp/...) is an MSYS path that a native
+          # Windows build.rs cannot open; point cargo steps at the real Windows path.
+          echo "GOOGLESQL_WASM=$(cygpath -w "$RUNNER_TEMP/googlesql.wasm")" >>"$GITHUB_ENV"
 
       - name: Generate the native guest crate and dispatch table
         working-directory: googlesql-rs
@@ -499,6 +502,24 @@ jobs:
         if: always()
         working-directory: googlesql-rs
         run: cargo run --example format
+
+      # Wider coverage of C++ code paths in the guest (analyzer, resolved tree,
+      # lineage, lint) than format alone, so a `random_get` EIO (wasm2rs#580:
+      # /dev/urandom on Windows) would surface here if any of them seeds from it.
+      - name: Smoke test - analyzer, resolved tree, lineage, lint examples
+        if: always()
+        working-directory: googlesql-rs
+        run: |
+          set -euo pipefail
+          for ex in analyze resolved_tree output_columns referenced_tables error_location; do
+            echo "=== example $ex"
+            cargo run --example "$ex"
+          done
+          # These read the query from stdin.
+          for ex in lineage lint; do
+            echo "=== example $ex"
+            echo "SELECT a, b FROM t WHERE a > 1" | cargo run --example "$ex"
+          done
 
       - name: Differential test vs wasmtime
         if: always()
