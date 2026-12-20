@@ -34,6 +34,10 @@ struct GuestHandle {
     unsafe_code,
     reason = "extern declarations for the guest-ffi C ABI; every call site carries a SAFETY comment"
 )]
+// On Windows the import library is synthesized by rustc (`raw-dylib`): a cdylib's
+// import lib is named `guest_ffi.dll.lib`, not the `guest_ffi.lib` that
+// `-l dylib=guest_ffi` would look for, and this way no `.lib` has to be shipped.
+#[cfg_attr(windows, link(name = "guest_ffi", kind = "raw-dylib"))]
 unsafe extern "C" {
     fn guest_abi_version() -> u32;
     fn guest_new(out: *mut *mut GuestHandle) -> i32;

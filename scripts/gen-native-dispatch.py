@@ -158,7 +158,8 @@ def main() -> int:
     lines.append("")
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text("\n".join(lines))
+    # bytes, not write_text: text mode would emit CRLF on Windows and change the digest
+    OUT.write_bytes("\n".join(lines).encode("utf-8"))
 
     print(f"wrote {OUT}")
     print(f"packed_by_rpc arms: {len(w_arms)}")

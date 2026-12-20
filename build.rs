@@ -167,8 +167,10 @@ fn link_guest_ffi() -> Result<(), Box<dyn Error>> {
 /// found by its own search rules, so it is skipped there.
 fn emit_guest_ffi_link(dir: &str, target: &str) {
     println!("cargo::rustc-link-search=native={dir}");
-    println!("cargo::rustc-link-lib=dylib=guest_ffi");
+    // Windows links via `raw-dylib` (see src/native_ffi_backend.rs), so there is no
+    // import library to name here.
     if !target.contains("-windows-") {
+        println!("cargo::rustc-link-lib=dylib=guest_ffi");
         println!("cargo::rustc-link-arg=-Wl,-rpath,{dir}");
     }
     println!("cargo::metadata=libdir={dir}");

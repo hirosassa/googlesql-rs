@@ -464,6 +464,15 @@ jobs:
           (cd native && find guest dispatch.rs -type f | LC_ALL=C sort | while read -r f; do echo "DIGEST $(sha256sum "$f" | cut -d' ' -f1) $f"; done)
           [[ "$actual" == "$CONTENT_SHA256" ]] || echo "::warning::digest differs from the pin on Windows"
 
+      # Spike only: lets a rerun skip the ~65 min cdylib build.
+      - name: Cache the guest-ffi build
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: googlesql-rs/native/guest-ffi
+          prefix-key: "native-ffi-win-${{ env.WASM2RS_REF }}"
+          save-if: true
+          cache-on-failure: true
+
       - name: Sample peak rustc memory in the background
         shell: pwsh
         run: |
