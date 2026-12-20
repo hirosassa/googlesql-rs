@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A default on a template argument (`Any(n)`, `ArrayAny(n)`, `Arbitrary`, ...) used
+  to fail the engine's `default_value_type != nullptr` check. The type is now
+  derived from the default and sent as `default_value_type` for templates only; a
+  fixed-type argument must leave it unset, which it still does (#241).
 - `Module::parse_statement`, `parse_expression` and `parse_type` errors now carry a
   `SqlError::location()`. The parser's position travels in a payload the wasm
   boundary drops, so it is recovered on the failure path only by re-analyzing the
@@ -25,7 +29,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `ErrorLocation::token_span` and `SqlError::span`: the byte range of the source
+- Optional and repeated `SignatureDef` arguments may now be `ARRAY` or `STRUCT`
+  (nested too), and `DefaultValue` gains `Date`, `Timestamp`, `Numeric`,
+  `BigNumeric`, `Array` and `Struct` (#241). `NUMERIC` / `BIGNUMERIC` defaults are
+  decimal strings encoded to the engine's scaled two's-complement bytes. Still
+  rejected: `RANGE` / `MAP` / `PROTO` arguments (`Error::Protocol`). Non-breaking:
+  `DefaultValue` is `#[non_exhaustive]`.
+- `ErrorLocation::token_span and `SqlError::span`: the byte range of the source
   token an error points at (identifier, quoted literal or single character; empty
   at end of input). `GoogleSQL` reports only where an error starts, so the end is
   inferred from the source text. Additive: `Error`, `SqlError` and `ErrorLocation`

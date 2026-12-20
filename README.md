@@ -406,8 +406,14 @@ goccy/googlesql-wasm exposes, so they are not part of the API:
 - Optional and repeated arguments, argument names (named-argument calls) and
   default values of catalog functions *are* supported, through
   `SignatureDef::with_cardinalities` and `SignatureDef::with_argument_options`.
-  They are limited to template and scalar argument types, and a default must be
-  a scalar (`INT64`, `BOOL`, `DOUBLE`, `STRING`, `BYTES`) of the argument's type.
+  Arguments may be a template or any type but `RANGE` / `MAP` / `PROTO`
+  (`ARRAY` and `STRUCT` included). A default is a `DefaultValue` of the argument's
+  type: `INT64`, `BOOL`, `DOUBLE`, `STRING`, `BYTES`, `DATE`, `TIMESTAMP`, `NUMERIC`,
+  `BIGNUMERIC`, `ARRAY` or `STRUCT` constants; it is not an expression, and
+  `DATETIME` / `TIME` / `INTERVAL` / `JSON` / `RANGE` / `MAP` / `PROTO` / `ENUM`
+  defaults are not exposed. A default on a template argument fixes the type it
+  takes when omitted, so it is derived from the value. A `BIGNUMERIC` default
+  resolves, but `LiteralValue` has no `BIGNUMERIC` variant to read it back.
 - `EnableMaximumLanguageFeaturesForDevelopment` is internal to upstream and is
   intentionally not exposed. Without any setting the maximum feature set is enabled.
 
