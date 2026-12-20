@@ -40,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
       .with_arguments([TvfArgument::Scalar(ColumnType::Int64)])
   ```
 
+### Tests
+
+- The formatter property test now generates right-nested `JOIN ... ON ... ON` (also with
+  `USING`, three levels deep and parenthesized), and the fuzz seed corpus covers it. Possible
+  now that #244 is fixed. The generator never emits `QUALIFY` as an identifier (#251).
+
 ### Documentation
 
 - `Module::set_supported_statement_kinds` now documents that `SELECT` is always
