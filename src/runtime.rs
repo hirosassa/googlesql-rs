@@ -82,11 +82,15 @@ pub struct Module {
     /// Cached `LanguageOptions` handle, built on first use by
     /// [`Module::language_options`] and reused for the `Module`'s lifetime.
     ///
-    /// The handle is immutable configuration every parse and analyze call wires
-    /// into its options, so building it once removes the two-RPC reconstruction
-    /// each call otherwise paid. It is intentionally not registered for deferred
+    /// The handle is configuration every parse and analyze call wires into its
+    /// options, so building it once removes the reconstruction each call
+    /// otherwise paid. It is intentionally not registered for deferred
     /// free: the wasm-side allocation is reclaimed when the `Store` is dropped.
     cached_language_options: Option<u64>,
+    /// Set once the cached handle has been wired into a `ParserOptions`, which
+    /// consumes its contents (see [`Module::parser_language_options`]); the next
+    /// [`Module::language_options`] re-applies the configuration in place first.
+    language_options_consumed: bool,
     /// `ResolvedNodeKind` wire values the analyzer is restricted to, or empty to
     /// accept every kind (the default). Set by
     /// [`Module::set_supported_statement_kinds`](crate::Module::set_supported_statement_kinds)
@@ -321,6 +325,7 @@ impl Module {
             backend,
             pending_frees: Arc::new(Mutex::new(Vec::new())),
             cached_language_options: None,
+            language_options_consumed: false,
             descriptor_pool: None,
             supported_statement_kinds: Vec::new(),
             language_feature_mode: LanguageFeatureMode::Maximum(Vec::new()),
@@ -422,38 +427,44 @@ impl Module {
     /// the statement kinds. The configuration is immutable between changes, so
     /// the handle is built once and cached for the `Module`'s lifetime rather
     /// than reconstructed per parse/analyze; each setter invalidates the cache.
-    /// It is deliberately not registered for deferred free: the parser/analyzer
-    /// option setters copy it rather than adopt it, and its wasm-side allocation
-    /// is reclaimed when the `Store` is dropped with the instance.
+    /// It is deliberately not registered for deferred free (there is no free RPC
+    /// for it): its wasm-side allocation is reclaimed when the `Store` is dropped
+    /// with the instance. The parser consumes the handle's contents when it is
+    /// wired in, so [`Self::parser_language_options`] flags it for an in-place
+    /// re-apply on the next use.
     pub(crate) fn language_options(&mut self) -> Result<u64, Error> {
         if let Some(ptr) = self.cached_language_options {
+            if self.language_options_consumed {
+                self.configure_language_options(ptr)?;
+                self.language_options_consumed = false;
+            }
             return Ok(ptr);
         }
-        let ptr = self.build_language_options()?;
+        let ptr = self.new_handle(SVC_LANGUAGE_OPTIONS, MID_NEW_LANGUAGE_OPTIONS, &[])?;
+        self.configure_language_options(ptr)?;
         self.cached_language_options = Some(ptr);
+        self.language_options_consumed = false;
         Ok(ptr)
     }
 
     /// The `LanguageOptions` handle to wire into a `ParserOptions`.
     ///
-    /// Wiring a handle into a parse clears its reserved-keyword set (observed
-    /// identically on every backend), which would silently drop the setting for
-    /// later parses and analyses sharing the cached handle. So when reservable
-    /// keywords are configured, parses get a fresh uncached handle each time;
-    /// otherwise this is the cached one. A fresh handle is never freed before the
-    /// `Store` is dropped, so memory grows with every parse while keywords are
-    /// configured (the documented trade-off of the keyword setters).
+    /// Wiring a handle into a `ParserOptions` consumes it: the parser takes its
+    /// contents (observed identically on every backend), leaving the handle with
+    /// no optional features and no reserved-keyword overrides. The analyzer
+    /// options setter copies instead, so only the parser path is affected. The
+    /// handle is flagged as consumed here, and the next [`Self::language_options`]
+    /// call re-applies the configuration onto the same handle. A fresh handle per
+    /// parse would also work but cannot be freed before the `Store` is dropped.
     pub(crate) fn parser_language_options(&mut self) -> Result<u64, Error> {
-        if self.all_reservable_keywords.is_some() || !self.reservable_keywords.is_empty() {
-            self.build_language_options()
-        } else {
-            self.language_options()
-        }
+        let ptr = self.language_options()?;
+        self.language_options_consumed = true;
+        Ok(ptr)
     }
 
-    /// Builds a new `LanguageOptions` handle from the current settings.
-    fn build_language_options(&mut self) -> Result<u64, Error> {
-        let ptr = self.new_handle(SVC_LANGUAGE_OPTIONS, MID_NEW_LANGUAGE_OPTIONS, &[])?;
+    /// Applies the current settings to a `LanguageOptions` handle: a new one, or
+    /// one whose contents the parser consumed.
+    fn configure_language_options(&mut self, ptr: u64) -> Result<(), Error> {
         // Establish the optional feature set: either the maximum minus a disabled
         // list, or the minimal set plus an enabled list. Clone the small mode so
         // the `&mut self` invokes below do not borrow it during iteration.
@@ -574,7 +585,7 @@ impl Module {
             crate::error::check_error(&resp)?;
         }
 
-        Ok(ptr)
+        Ok(())
     }
 
     /// Sets the `LanguageVersion` wire value and invalidates the cached
