@@ -47,6 +47,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A `Module` lost its default maximum language feature set after the first parse:
+  later `parse_statement` / `parse_script` / `parse_statements` /
+  `parse_script_statements` (and analyses after a parse) rejected gated syntax
+  such as pipe syntax or right-nested `JOIN ... ON ... ON`. Wiring the cached
+  `LanguageOptions` into the parser consumes its contents, so the configuration is
+  now re-applied to the same handle before its next use (no new handle per parse,
+  and keyword overrides no longer grow memory per parse). Fixes #244.
 - A default on a template argument (`Any(n)`, `ArrayAny(n)`, `Arbitrary`, ...) used
   to fail the engine's `default_value_type != nullptr` check. The type is now
   derived from the default and sent as `default_value_type` for templates only; a
