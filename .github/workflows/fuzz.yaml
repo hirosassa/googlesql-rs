@@ -78,10 +78,12 @@ jobs:
       - name: Fuzz ${{ matrix.target }}
         # The wasmtime engine, like the main `test` workflow: the default
         # `native-ffi` cdylib is a prebuilt Release asset this job does not fetch.
+        # `--target` because the prebuilt cargo-fuzz binary is a musl build and would
+        # otherwise default to the musl target, which lacks `std` here.
         # Findings are failures of this step; libFuzzer writes the crashing input
         # to fuzz/artifacts/<target>/.
         run: |
-          cargo fuzz run ${{ matrix.target }} --no-default-features --features wasmtime \
+          cargo fuzz run ${{ matrix.target }} --target x86_64-unknown-linux-gnu --no-default-features --features wasmtime \
             fuzz/corpus/${{ matrix.target }} fuzz/seed -- \
             -max_total_time="$FUZZ_SECONDS" -timeout=30 -rss_limit_mb=4096
 
