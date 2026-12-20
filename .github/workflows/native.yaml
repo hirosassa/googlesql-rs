@@ -403,10 +403,17 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
+      # taiki-e/install-action needs `unzip`, which Windows runners lack; fetch the
+      # release zip with PowerShell instead.
       - name: Install wasm-tools
-        uses: taiki-e/install-action@v2.90.16
-        with:
-          tool: wasm-tools
+        shell: pwsh
+        run: |
+          $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/bytecodealliance/wasm-tools/releases/latest" -Headers @{ Authorization = "Bearer ${{ github.token }}" }
+          $asset = $rel.assets | Where-Object { $_.name -like "wasm-tools-*-x86_64-windows.zip" } | Select-Object -First 1
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile "$env:RUNNER_TEMP\wt.zip"
+          Expand-Archive "$env:RUNNER_TEMP\wt.zip" -DestinationPath "$env:RUNNER_TEMP\wt"
+          $bin = (Get-ChildItem "$env:RUNNER_TEMP\wt" -Recurse -Filter wasm-tools.exe | Select-Object -First 1).DirectoryName
+          $bin | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
       - name: Fetch the pinned googlesql.wasm
         working-directory: googlesql-rs
         run: |
