@@ -2176,11 +2176,12 @@ impl Module {
     }
 
     /// Common helper: passes a single handle and returns the string from field 1.
+    /// An absent field decodes as `""` (proto3 omits an empty string, e.g. for
+    /// `SELECT ''` or a `DefaultValue::String("")` argument).
     fn rpc_string(&mut self, svc: i32, mid: i32, ptr: u64) -> Result<String, Error> {
         let resp = self.invoke_handle(svc, mid, ptr)?;
         check_error(&resp)?;
-        pb::read_string_at_field(&resp, 1)?
-            .ok_or_else(|| Error::Protocol("string field not found".into()))
+        Ok(pb::read_string_at_field(&resp, 1)?.unwrap_or_default())
     }
 
     /// Common helper: passes a single handle and returns the int32 from field 1.
