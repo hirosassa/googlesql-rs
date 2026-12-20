@@ -232,3 +232,7 @@ SELECT a.id FROM users AS a LEFT JOIN orders AS b JOIN items AS c USING (id) ON 
 SELECT a.id FROM users AS a JOIN orders AS b JOIN items AS c ON b.id = c.id JOIN tags AS d ON c.id = d.id ON a.id = b.id
 SELECT a.id FROM users AS a JOIN (orders AS b JOIN items AS c ON b.id = c.id) ON a.id = b.id
 SELECT id FROM users JOIN orders LEFT JOIN items USING (id) USING (id)
+SELECT 1, FROM t
+SELECT 1,QUALIFY W
+SELECT 1, `QUALIFY` W FROM t
+SELECT 1, t.QUALIFY W FROM t

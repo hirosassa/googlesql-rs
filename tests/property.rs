@@ -100,10 +100,19 @@ fn formatter_is_idempotent_and_reparsable_on_the_existing_corpus() {
     assert!(accepted >= 100, "only {accepted} corpus statements parsed");
 }
 
-// `qualify` is deliberately absent: a column named QUALIFY is printed as a clause
-// by the upstream formatter and no longer parses (#251).
 fn ident() -> impl Strategy<Value = String> {
-    prop::sample::select(vec!["a", "b", "c", "x", "y", "t1", "t2", "col_1"]).prop_map(String::from)
+    prop::sample::select(vec![
+        "a",
+        "b",
+        "c",
+        "x",
+        "y",
+        "t1",
+        "t2",
+        "col_1",
+        "`qualify`",
+    ])
+    .prop_map(String::from)
 }
 
 fn literal() -> impl Strategy<Value = String> {

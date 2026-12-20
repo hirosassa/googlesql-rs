@@ -44,13 +44,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The formatter property test now generates right-nested `JOIN ... ON ... ON` (also with
   `USING`, three levels deep and parenthesized), and the fuzz seed corpus covers it. Possible
-  now that #244 is fixed. The generator never emits `QUALIFY` as an identifier (#251).
+  now that #244 is fixed.
+- The `QUALIFY` skip in the `format_idempotent` fuzz target and the `QUALIFY` exclusion in
+  the property test's identifier pool are removed; the corpus covers a column named
+  `QUALIFY` (#251). Format idempotence and re-parse equality hold for these inputs.
 
 ### Documentation
 
-- README Limitations now documents that `format_sql` silently turns an aliased column
-  named `QUALIFY` into a `QUALIFY` clause (upstream unparser, #251), with the workaround
-  (backtick-quote or qualify the name); a test pins the current output on both backends.
+- Corrected the earlier #251 note: `format_sql` does **not** silently change the meaning
+  of `SELECT 1,QUALIFY W`. The parser already reads `QUALIFY W` as a clause, and
+  `format_sql` prints that faithfully. No behavior change.
+- README Limitations now documents that a column named `QUALIFY` right after a comma is
+  read by the parser as a `QUALIFY` clause (trailing comma in the select list plus a
+  non-reserved keyword), with the workaround (backtick-quote or qualify the name); a test
+  pins the parse and format output on both backends (#251).
 - `Module::set_supported_statement_kinds` now documents that `SELECT` is always
   admitted once any statement-kind restriction is set, and a test pins it.
 
