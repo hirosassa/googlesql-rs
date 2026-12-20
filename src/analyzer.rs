@@ -141,7 +141,14 @@ const MID_NEW_FUNCTION_ARGUMENT_TYPE: i32 = 2;
 const MID_NEW_FUNCTION_ARGUMENT_TYPE_KIND: i32 = 3;
 const MID_NEW_FUNCTION_ARGUMENT_TYPE_ANY_RELATION: i32 = 9;
 const MID_NEW_FUNCTION_ARGUMENT_TYPE_RELATION_WITH_SCHEMA: i32 = 13;
+/// `NewFunctionArgumentType5`: a kind-only argument type carrying `options`.
+const MID_NEW_FUNCTION_ARGUMENT_TYPE_KIND_OPTIONS: i32 = 4;
+/// `FunctionArgumentType::Options`, a non-owning view of the argument's options.
+const MID_FUNCTION_ARGUMENT_TYPE_OPTIONS: i32 = 45;
 const MID_FREE_FUNCTION_ARGUMENT_TYPE: i32 = 52;
+/// `SignatureArgumentKind::ARG_TYPE_RELATION` as the ABI enum value (the proto
+/// enum value is one lower).
+const ARG_TYPE_RELATION: i32 = 10;
 
 const SVC_FUNCTION_SIGNATURE: i32 = 645;
 const MID_NEW_FUNCTION_SIGNATURE_WITH_OPTIONS: i32 = 1;
@@ -326,6 +333,8 @@ const FEATURE_INTERVAL_TYPE: i32 = 50;
 const FEATURE_QUALIFY: i32 = 13034;
 /// `num_occurrences` for a required argument in a signature (exactly one).
 const ARGUMENT_REQUIRED_OCCURRENCES: i32 = 1;
+/// `num_occurrences` of an argument whose cardinality comes from its options.
+const ARGUMENT_UNSPECIFIED_OCCURRENCES: i32 = -1;
 /// Group name assigned to functions registered through [`Catalog::functions`].
 const USER_FUNCTION_GROUP: &str = "UDF";
 
@@ -791,7 +800,7 @@ impl DefaultValue {
     }
 }
 
-/// The name and default value of one argument of a [`SignatureDef`].
+/// The name and default value of one argument of a [`SignatureDef`] or [`TvfDef`].
 ///
 /// A name lets a call pass the argument as `name => value` (the
 /// [`NamedArguments`](LanguageFeature::NamedArguments) language feature must be
@@ -1516,16 +1525,102 @@ pub enum TvfArgument {
 /// type-checking each argument against [`arguments`](Self::arguments) and
 /// yielding the declared output columns. The output schema is fixed: it does
 /// not depend on the argument values.
+///
+/// Marked `#[non_exhaustive]` so new options can be added without breaking
+/// callers; build it with [`TvfDef::new`] and the `with_*` methods.
+///
+/// ```
+/// use googlesql::{
+///     ArgumentCardinality, ArgumentOptions, ColumnDef, ColumnType, DefaultValue, TvfArgument,
+///     TvfDef,
+/// };
+///
+/// // recent_users(n INT64 [, days INT64 DEFAULT 7])
+/// let recent_users = TvfDef::new(
+///     "recent_users",
+///     [ColumnDef { name: "id".to_string(), ty: ColumnType::Int64 }],
+/// )
+/// .with_arguments([
+///     TvfArgument::Scalar(ColumnType::Int64),
+///     TvfArgument::Scalar(ColumnType::Int64),
+/// ])
+/// .with_cardinalities([ArgumentCardinality::Required, ArgumentCardinality::Optional])
+/// .with_argument_options([
+///     ArgumentOptions::default(),
+///     ArgumentOptions {
+///         name: Some("days".to_string()),
+///         default: Some(DefaultValue::Int64(7)),
+///         ..ArgumentOptions::default()
+///     },
+/// ]);
+/// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct TvfDef {
     /// The function name as called in SQL.
     pub name: String,
     /// The arguments, in order; each call argument is checked against these.
-    /// Empty for a function called as `my_tvf()`.
+    /// Empty for a function called as `my_tvf()`. Set it with
+    /// [`with_arguments`](Self::with_arguments).
     pub arguments: Vec<TvfArgument>,
     /// The columns the function outputs, in order; each becomes a column of the
     /// relation the call produces.
     pub columns: Vec<ColumnDef>,
+    /// The cardinality of each argument; empty means every argument is required.
+    /// Set it with [`with_cardinalities`](Self::with_cardinalities).
+    pub cardinalities: Vec<ArgumentCardinality>,
+    /// The name and default of each argument; empty means none has either. Set it
+    /// with [`with_argument_options`](Self::with_argument_options).
+    pub argument_options: Vec<ArgumentOptions>,
+}
+
+impl TvfDef {
+    /// A TVF named `name` outputting `columns`, with no arguments yet; add them
+    /// with [`with_arguments`](Self::with_arguments).
+    #[must_use]
+    pub fn new(name: impl Into<String>, columns: impl IntoIterator<Item = ColumnDef>) -> Self {
+        Self {
+            name: name.into(),
+            arguments: Vec::new(),
+            columns: columns.into_iter().collect(),
+            cardinalities: Vec::new(),
+            argument_options: Vec::new(),
+        }
+    }
+
+    /// Sets the arguments, in order.
+    #[must_use]
+    pub fn with_arguments(mut self, arguments: impl IntoIterator<Item = TvfArgument>) -> Self {
+        self.arguments = arguments.into_iter().collect();
+        self
+    }
+
+    /// Sets how often each argument may occur, one entry per argument in order. A
+    /// length other than the argument count is rejected when the catalog is
+    /// registered, as is [`Repeated`](ArgumentCardinality::Repeated) on a relation
+    /// argument and [`Optional`](ArgumentCardinality::Optional) on a
+    /// [`TvfArgument::Relation`] (see the README's Limitations).
+    #[must_use]
+    pub fn with_cardinalities(
+        mut self,
+        cardinalities: impl IntoIterator<Item = ArgumentCardinality>,
+    ) -> Self {
+        self.cardinalities = cardinalities.into_iter().collect();
+        self
+    }
+
+    /// Sets the name and default of each argument, one entry per argument in
+    /// order. A length other than the argument count is rejected when the catalog
+    /// is registered. A relation argument cannot have a default, and only
+    /// [`TvfArgument::AnyRelation`] can be named.
+    #[must_use]
+    pub fn with_argument_options(
+        mut self,
+        options: impl IntoIterator<Item = ArgumentOptions>,
+    ) -> Self {
+        self.argument_options = options.into_iter().collect();
+        self
+    }
 }
 
 /// A user-defined stored procedure, registered into the catalog before
@@ -1831,6 +1926,61 @@ impl<'a> NameScope<'a> {
             .into_iter()
             .try_for_each(|name| self.claim(kind, name))
     }
+}
+
+/// Rejects argument options the engine would silently mishandle: a default on a
+/// non-optional argument, or a named kind without a name.
+fn validate_argument_options(
+    index: usize,
+    cardinality: ArgumentCardinality,
+    options: &ArgumentOptions,
+) -> Result<(), Error> {
+    if options.default.is_some() && cardinality != ArgumentCardinality::Optional {
+        return Err(Error::Protocol(format!(
+            "argument {index} has a default value but is not optional"
+        )));
+    }
+    if options.name.is_none() && options.named_kind != NamedArgumentKind::default() {
+        return Err(Error::Protocol(format!(
+            "argument {index} has a named kind but no name"
+        )));
+    }
+    Ok(())
+}
+
+/// Rejects the TVF argument shapes that abort the guest (poisoning the module)
+/// or that the crate cannot express, before any ABI call is made.
+fn validate_tvf_argument(
+    index: usize,
+    argument: &TvfArgument,
+    cardinality: ArgumentCardinality,
+    options: &ArgumentOptions,
+) -> Result<(), Error> {
+    let why = match argument {
+        TvfArgument::Scalar(_) => return Ok(()),
+        _ if cardinality == ArgumentCardinality::Repeated => {
+            "is a repeated relation, which aborts the engine"
+        }
+        _ if options.default.is_some() => "is a relation and cannot have a default value",
+        TvfArgument::Relation(_) if cardinality == ArgumentCardinality::Optional => {
+            "is a relation with a schema and cannot be optional"
+        }
+        TvfArgument::Relation(_) if options.name.is_some() => {
+            "is a relation with a schema and cannot be named"
+        }
+        TvfArgument::AnyRelation | TvfArgument::Relation(_) => return Ok(()),
+    };
+    Err(Error::Protocol(format!(
+        "table function argument {index} {why}"
+    )))
+}
+
+/// Moves `handle` into `handles` so it outlives the analysis, returning its raw
+/// pointer for the caller to reference.
+fn keep_alive(handles: &mut Vec<Handle>, handle: Handle) -> u64 {
+    let ptr = handle.ptr();
+    handles.push(handle);
+    ptr
 }
 
 /// Serializes the `FunctionArgumentTypeOptionsProto` of one carrier argument.
@@ -3602,16 +3752,7 @@ impl Module {
                 .copied()
                 .unwrap_or_default();
             let options = signature.argument_options.get(index).unwrap_or(&no_options);
-            if options.default.is_some() && cardinality != ArgumentCardinality::Optional {
-                return Err(Error::Protocol(format!(
-                    "argument {index} has a default value but is not optional"
-                )));
-            }
-            if options.name.is_none() && options.named_kind != NamedArgumentKind::default() {
-                return Err(Error::Protocol(format!(
-                    "argument {index} has a named kind but no name"
-                )));
-            }
+            validate_argument_options(index, cardinality, options)?;
             if cardinality == ArgumentCardinality::Required && options.is_empty() {
                 let handle = self.build_argument_type(type_factory, argument)?;
                 argument_ptrs.push(handle.ptr());
@@ -4632,8 +4773,8 @@ impl Module {
         table_functions: &[TvfDef],
     ) -> Result<Vec<Handle>, Error> {
         // Each TVF contributes at least its relation, result argument, signature,
-        // and the TVF object itself, plus one handle per scalar argument (the Vec
-        // grows past this hint when arguments are present).
+        // and the TVF object itself (the Vec grows past this hint as arguments add
+        // their own, and carrier, handles).
         let mut handles = Vec::with_capacity(table_functions.len().saturating_mul(4));
         for tvf in table_functions {
             self.add_table_function(catalog, type_factory, tvf, &mut handles)?;
@@ -4657,14 +4798,54 @@ impl Module {
         // so the signature's result is an unconstrained relation type.
         let result_arg = self.new_any_relation_argument_type()?;
 
-        let mut argument_ptrs = Vec::with_capacity(tvf.arguments.len());
-        for argument in &tvf.arguments {
-            let argument_arg = match argument {
-                TvfArgument::Scalar(ty) => {
+        let count = tvf.arguments.len();
+        if !tvf.cardinalities.is_empty() && tvf.cardinalities.len() != count {
+            return Err(Error::Protocol(format!(
+                "table function `{}` has {count} arguments but {} cardinalities",
+                tvf.name,
+                tvf.cardinalities.len()
+            )));
+        }
+        if !tvf.argument_options.is_empty() && tvf.argument_options.len() != count {
+            return Err(Error::Protocol(format!(
+                "table function `{}` has {count} arguments but {} argument options",
+                tvf.name,
+                tvf.argument_options.len()
+            )));
+        }
+        let no_options = ArgumentOptions::default();
+        let mut argument_ptrs = Vec::with_capacity(count);
+        for (index, argument) in tvf.arguments.iter().enumerate() {
+            let cardinality = tvf.cardinalities.get(index).copied().unwrap_or_default();
+            let options = tvf.argument_options.get(index).unwrap_or(&no_options);
+            validate_argument_options(index, cardinality, options)?;
+            validate_tvf_argument(index, argument, cardinality, options)?;
+            let plain = cardinality == ArgumentCardinality::Required && options.is_empty();
+            let argument_ptr = match argument {
+                TvfArgument::Scalar(ty) if plain => {
                     let argument_type = self.build_column_type(type_factory, ty)?;
-                    self.new_function_argument_type(argument_type)?
+                    keep_alive(handles, self.new_function_argument_type(argument_type)?)
                 }
-                TvfArgument::AnyRelation => self.new_any_relation_argument_type()?,
+                // Already owned by a handle pushed onto `handles`.
+                TvfArgument::Scalar(ty) => self.build_cardinality_argument_type(
+                    type_factory,
+                    &ArgumentType::Fixed(ty.clone()),
+                    cardinality,
+                    options,
+                    handles,
+                )?,
+                TvfArgument::AnyRelation if plain => {
+                    keep_alive(handles, self.new_any_relation_argument_type()?)
+                }
+                TvfArgument::AnyRelation => {
+                    let argument_arg = self.build_any_relation_with_options(
+                        type_factory,
+                        cardinality,
+                        options,
+                        handles,
+                    )?;
+                    keep_alive(handles, argument_arg)
+                }
                 TvfArgument::Relation(columns) => {
                     // The input schema is itself a TVFRelation the argument type
                     // references, so keep it alive alongside the argument.
@@ -4672,11 +4853,10 @@ impl Module {
                     let argument_arg =
                         self.new_relation_with_schema_argument_type(relation.ptr())?;
                     handles.push(relation);
-                    argument_arg
+                    keep_alive(handles, argument_arg)
                 }
             };
-            argument_ptrs.push(argument_arg.ptr());
-            handles.push(argument_arg);
+            argument_ptrs.push(argument_ptr);
         }
 
         let signature = self.new_function_signature(result_arg.ptr(), &argument_ptrs)?;
@@ -4689,6 +4869,45 @@ impl Module {
         handles.push(signature);
         handles.push(handle);
         Ok(())
+    }
+
+    /// Builds an optional and/or named `AnyRelation` argument. A relation
+    /// argument cannot go through `Function::Deserialize` (it traps), so the
+    /// cardinality and name are carried by a scalar placeholder argument, whose
+    /// options are then transplanted onto a relation-kind argument.
+    fn build_any_relation_with_options(
+        &mut self,
+        type_factory: u64,
+        cardinality: ArgumentCardinality,
+        options: &ArgumentOptions,
+        handles: &mut Vec<Handle>,
+    ) -> Result<Handle, Error> {
+        let placeholder = self.build_cardinality_argument_type(
+            type_factory,
+            &ArgumentType::Fixed(ColumnType::Int64),
+            cardinality,
+            options,
+            handles,
+        )?;
+        let resp = self.invoke(
+            SVC_FUNCTION_ARGUMENT_TYPE,
+            MID_FUNCTION_ARGUMENT_TYPE_OPTIONS,
+            &pb::handle_arg(placeholder),
+        )?;
+        check_error(&resp)?;
+        // Non-owning: the placeholder (kept alive in `handles`) owns the options.
+        let options_ptr = pb::read_handle_at_field(&resp, 1)?;
+        let mut req = Vec::new();
+        pb::append_int32(&mut req, 1, ARG_TYPE_RELATION);
+        pb::append_handle(&mut req, 2, options_ptr);
+        pb::append_int32(&mut req, 3, ARGUMENT_UNSPECIFIED_OCCURRENCES);
+        self.acquire_handle(
+            SVC_FUNCTION_ARGUMENT_TYPE,
+            MID_NEW_FUNCTION_ARGUMENT_TYPE_KIND_OPTIONS,
+            &req,
+            SVC_FUNCTION_ARGUMENT_TYPE,
+            MID_FREE_FUNCTION_ARGUMENT_TYPE,
+        )
     }
 
     /// Builds a `TVFRelation` output schema from `columns`, each contributing a

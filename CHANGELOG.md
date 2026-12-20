@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING:** `TvfDef` is now `#[non_exhaustive]`, so it can no longer be built with a
+  struct literal (#242). Same approach as `FunctionDef` (#212): it lets TVF argument
+  options land without breaking callers again. Migrate:
+
+  ```rust
+  // before
+  TvfDef {
+      name: "recent_users".into(),
+      arguments: vec![TvfArgument::Scalar(ColumnType::Int64)],
+      columns: vec![ColumnDef { name: "id".into(), ty: ColumnType::Int64 }],
+  }
+
+  // after
+  TvfDef::new("recent_users", [ColumnDef { name: "id".into(), ty: ColumnType::Int64 }])
+      .with_arguments([TvfArgument::Scalar(ColumnType::Int64)])
+  ```
+
 ### Documentation
 
 - `Module::set_supported_statement_kinds` now documents that `SELECT` is always
@@ -35,7 +54,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   decimal strings encoded to the engine's scaled two's-complement bytes. Still
   rejected: `RANGE` / `MAP` / `PROTO` arguments (`Error::Protocol`). Non-breaking:
   `DefaultValue` is `#[non_exhaustive]`.
-- `ErrorLocation::token_span and `SqlError::span`: the byte range of the source
+- `TvfDef::with_cardinalities` and `TvfDef::with_argument_options` (#242): optional and
+  repeated TVF arguments, argument names (`name => value` calls), `NamedOnly` and
+  default values, reusing `ArgumentCardinality` and `ArgumentOptions`. Scalar arguments
+  support all of them; `TvfArgument::AnyRelation` supports optional and a name. A
+  relation argument cannot go through `Function::Deserialize` (it traps the guest), so
+  its cardinality and name are carried by a scalar placeholder whose options are
+  transplanted onto a relation-kind argument. A repeated relation argument, an optional
+  or named `TvfArgument::Relation(schema)` and a default on any relation argument abort
+  the guest in the engine, so they are rejected with `Error::Protocol` before any engine
+  call (see the README's Limitations).
+- `ErrorLocation::token_span` and `SqlError::span`: the byte range of the source
   token an error points at (identifier, quoted literal or single character; empty
   at end of input). `GoogleSQL` reports only where an error starts, so the end is
   inferred from the source text. Additive: `Error`, `SqlError` and `ErrorLocation`

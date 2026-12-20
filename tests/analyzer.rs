@@ -896,10 +896,9 @@ fn analyzes_a_table_valued_function() {
     // A fixed-output-schema TVF taking no arguments: calling it in a FROM clause
     // resolves to its declared output columns.
     let catalog = Catalog {
-        table_functions: vec![TvfDef {
-            name: "my_tvf".to_string(),
-            arguments: vec![],
-            columns: vec![
+        table_functions: vec![TvfDef::new(
+            "my_tvf",
+            vec![
                 ColumnDef {
                     name: "id".to_string(),
                     ty: ColumnType::Int64,
@@ -909,7 +908,7 @@ fn analyzes_a_table_valued_function() {
                     ty: ColumnType::String,
                 },
             ],
-        }],
+        )],
         ..Default::default()
     };
 
@@ -931,14 +930,16 @@ fn analyzes_a_table_valued_function_with_a_scalar_argument() {
     // A TVF taking one INT64 argument and returning a fixed one-column schema:
     // the call type-checks the argument and resolves to the output column.
     let catalog = Catalog {
-        table_functions: vec![TvfDef {
-            name: "my_tvf".to_string(),
-            arguments: vec![TvfArgument::Scalar(ColumnType::Int64)],
-            columns: vec![ColumnDef {
-                name: "v".to_string(),
-                ty: ColumnType::Int64,
-            }],
-        }],
+        table_functions: vec![
+            TvfDef::new(
+                "my_tvf",
+                vec![ColumnDef {
+                    name: "v".to_string(),
+                    ty: ColumnType::Int64,
+                }],
+            )
+            .with_arguments(vec![TvfArgument::Scalar(ColumnType::Int64)]),
+        ],
         ..Default::default()
     };
 
@@ -957,14 +958,16 @@ fn table_valued_function_type_checks_its_argument() {
 
     // The argument is declared INT64, so passing a STRING must fail to resolve.
     let catalog = Catalog {
-        table_functions: vec![TvfDef {
-            name: "my_tvf".to_string(),
-            arguments: vec![TvfArgument::Scalar(ColumnType::Int64)],
-            columns: vec![ColumnDef {
-                name: "v".to_string(),
-                ty: ColumnType::Int64,
-            }],
-        }],
+        table_functions: vec![
+            TvfDef::new(
+                "my_tvf",
+                vec![ColumnDef {
+                    name: "v".to_string(),
+                    ty: ColumnType::Int64,
+                }],
+            )
+            .with_arguments(vec![TvfArgument::Scalar(ColumnType::Int64)]),
+        ],
         ..Default::default()
     };
 
@@ -989,14 +992,16 @@ fn analyzes_a_table_valued_function_with_an_any_relation_argument() {
                 ty: ColumnType::Int64,
             }],
         }],
-        table_functions: vec![TvfDef {
-            name: "my_tvf".to_string(),
-            arguments: vec![TvfArgument::AnyRelation],
-            columns: vec![ColumnDef {
-                name: "v".to_string(),
-                ty: ColumnType::Int64,
-            }],
-        }],
+        table_functions: vec![
+            TvfDef::new(
+                "my_tvf",
+                vec![ColumnDef {
+                    name: "v".to_string(),
+                    ty: ColumnType::Int64,
+                }],
+            )
+            .with_arguments(vec![TvfArgument::AnyRelation]),
+        ],
         ..Default::default()
     };
 
@@ -1023,17 +1028,19 @@ fn analyzes_a_table_valued_function_with_a_typed_relation_argument() {
                 ty: ColumnType::Int64,
             }],
         }],
-        table_functions: vec![TvfDef {
-            name: "my_tvf".to_string(),
-            arguments: vec![TvfArgument::Relation(vec![ColumnDef {
+        table_functions: vec![
+            TvfDef::new(
+                "my_tvf",
+                vec![ColumnDef {
+                    name: "v".to_string(),
+                    ty: ColumnType::Int64,
+                }],
+            )
+            .with_arguments(vec![TvfArgument::Relation(vec![ColumnDef {
                 name: "a".to_string(),
                 ty: ColumnType::Int64,
-            }])],
-            columns: vec![ColumnDef {
-                name: "v".to_string(),
-                ty: ColumnType::Int64,
-            }],
-        }],
+            }])]),
+        ],
         ..Default::default()
     };
 
@@ -3713,4 +3720,255 @@ fn default_of_the_wrong_type_is_rejected() {
         module.analyze_statement_in("SELECT nd(1)", &catalog),
         Err(Error::GoogleSql(_))
     ));
+}
+
+fn tvf_columns() -> Vec<ColumnDef> {
+    vec![ColumnDef {
+        name: "v".to_string(),
+        ty: ColumnType::Int64,
+    }]
+}
+
+fn tvf_catalog_with_t(tvf: TvfDef) -> Catalog {
+    Catalog {
+        tables: vec![TableDef {
+            name: "t".to_string(),
+            columns: vec![ColumnDef {
+                name: "a".to_string(),
+                ty: ColumnType::Int64,
+            }],
+        }],
+        table_functions: vec![tvf],
+        ..Catalog::default()
+    }
+}
+
+/// The literal values under the first `ResolvedTVFScan` of `sql`, in tree order.
+fn tvf_literals(module: &mut Module, sql: &str, catalog: &Catalog) -> Vec<LiteralValue> {
+    fn find(node: &ResolvedNode) -> Option<&ResolvedNode> {
+        if node.kind() == "ResolvedTVFScan" {
+            return Some(node);
+        }
+        node.children().iter().find_map(find)
+    }
+    fn collect(node: &ResolvedNode, out: &mut Vec<LiteralValue>) {
+        if let Some(literal) = node.literal_value() {
+            out.push(literal.clone());
+        }
+        for child in node.children() {
+            collect(child, out);
+        }
+    }
+    let tree = module.resolved_tree_in(sql, catalog).unwrap().unwrap();
+    let mut out = Vec::new();
+    collect(find(&tree).unwrap(), &mut out);
+    out
+}
+
+fn assert_resolves(module: &mut Module, sql: &str, catalog: &Catalog) {
+    let result = module.analyze_statement_in(sql, catalog);
+    assert!(result.is_ok(), "{sql} must resolve, got: {result:?}");
+}
+
+fn assert_rejected(module: &mut Module, sql: &str, catalog: &Catalog) {
+    let result = module.analyze_statement_in(sql, catalog);
+    assert!(
+        matches!(result, Err(Error::GoogleSql(_))),
+        "{sql} must be rejected, got: {result:?}"
+    );
+}
+
+#[test]
+fn tvf_optional_scalar_argument_may_be_omitted() {
+    let mut module = Module::new().unwrap();
+    let catalog = tvf_catalog_with_t(
+        TvfDef::new("f", tvf_columns())
+            .with_arguments([
+                TvfArgument::Scalar(ColumnType::Int64),
+                TvfArgument::Scalar(ColumnType::Int64),
+            ])
+            .with_cardinalities([ArgumentCardinality::Required, ArgumentCardinality::Optional]),
+    );
+
+    assert_resolves(&mut module, "SELECT * FROM f(1)", &catalog);
+    assert_resolves(&mut module, "SELECT * FROM f(1, 2)", &catalog);
+    assert_rejected(&mut module, "SELECT * FROM f(1, 2, 3)", &catalog);
+    assert_rejected(&mut module, "SELECT * FROM f()", &catalog);
+}
+
+#[test]
+fn tvf_repeated_scalar_argument_takes_any_number_of_values() {
+    let mut module = Module::new().unwrap();
+    let catalog = tvf_catalog_with_t(
+        TvfDef::new("f", tvf_columns())
+            .with_arguments([
+                TvfArgument::Scalar(ColumnType::Int64),
+                TvfArgument::Scalar(ColumnType::Int64),
+            ])
+            .with_cardinalities([ArgumentCardinality::Required, ArgumentCardinality::Repeated]),
+    );
+
+    assert_resolves(&mut module, "SELECT * FROM f(1)", &catalog);
+    assert_resolves(&mut module, "SELECT * FROM f(1, 2, 3)", &catalog);
+    assert_rejected(&mut module, "SELECT * FROM f()", &catalog);
+}
+
+#[test]
+fn tvf_named_scalar_argument_with_default() {
+    let mut module = Module::new().unwrap();
+    let catalog = tvf_catalog_with_t(
+        TvfDef::new("f", tvf_columns())
+            .with_arguments([
+                TvfArgument::Scalar(ColumnType::Int64),
+                TvfArgument::Scalar(ColumnType::Int64),
+            ])
+            .with_cardinalities([ArgumentCardinality::Required, ArgumentCardinality::Optional])
+            .with_argument_options([
+                ArgumentOptions::default(),
+                ArgumentOptions {
+                    default: Some(DefaultValue::Int64(7)),
+                    ..named("b")
+                },
+            ]),
+    );
+
+    assert_eq!(
+        tvf_literals(&mut module, "SELECT * FROM f(1)", &catalog),
+        [LiteralValue::Int64(1), LiteralValue::Int64(7)],
+        "an omitted argument takes its default",
+    );
+    assert_eq!(
+        tvf_literals(&mut module, "SELECT * FROM f(1, b => 2)", &catalog),
+        [LiteralValue::Int64(1), LiteralValue::Int64(2)],
+    );
+    assert_rejected(&mut module, "SELECT * FROM f(b => 2)", &catalog);
+}
+
+#[test]
+fn tvf_named_only_scalar_argument_rejects_a_positional_call() {
+    let mut module = Module::new().unwrap();
+    let catalog = tvf_catalog_with_t(
+        TvfDef::new("f", tvf_columns())
+            .with_arguments([
+                TvfArgument::Scalar(ColumnType::Int64),
+                TvfArgument::Scalar(ColumnType::Int64),
+            ])
+            .with_argument_options([
+                ArgumentOptions::default(),
+                ArgumentOptions {
+                    named_kind: NamedArgumentKind::NamedOnly,
+                    ..named("b")
+                },
+            ]),
+    );
+
+    assert_resolves(&mut module, "SELECT * FROM f(1, b => 2)", &catalog);
+    assert_rejected(&mut module, "SELECT * FROM f(1, 2)", &catalog);
+}
+
+#[test]
+fn tvf_optional_any_relation_argument_may_be_omitted() {
+    let mut module = Module::new().unwrap();
+    let catalog = tvf_catalog_with_t(
+        TvfDef::new("f", tvf_columns())
+            .with_arguments([TvfArgument::AnyRelation])
+            .with_cardinalities([ArgumentCardinality::Optional]),
+    );
+
+    assert_resolves(&mut module, "SELECT * FROM f()", &catalog);
+    assert_resolves(&mut module, "SELECT * FROM f(TABLE t)", &catalog);
+    assert_resolves(&mut module, "SELECT * FROM f((SELECT 1 AS a))", &catalog);
+    assert_rejected(&mut module, "SELECT * FROM f(TABLE t, TABLE t)", &catalog);
+}
+
+#[test]
+fn tvf_named_any_relation_argument_resolves_by_name() {
+    let mut module = Module::new().unwrap();
+    let catalog = tvf_catalog_with_t(
+        TvfDef::new("f", tvf_columns())
+            .with_arguments([TvfArgument::AnyRelation])
+            .with_cardinalities([ArgumentCardinality::Optional])
+            .with_argument_options([named("input")]),
+    );
+
+    assert_resolves(
+        &mut module,
+        "SELECT * FROM f(input => (SELECT 1 AS a))",
+        &catalog,
+    );
+    assert_rejected(
+        &mut module,
+        "SELECT * FROM f(other => (SELECT 1 AS a))",
+        &catalog,
+    );
+}
+
+#[test]
+fn tvf_rejects_unsupported_relation_argument_shapes_without_poisoning_the_module() {
+    let mut module = Module::new().unwrap();
+    let schema = vec![ColumnDef {
+        name: "a".to_string(),
+        ty: ColumnType::Int64,
+    }];
+    // Each of these would abort the guest, so they must fail up front in Rust.
+    let unsupported = [
+        TvfDef::new("f", tvf_columns())
+            .with_arguments([TvfArgument::AnyRelation])
+            .with_cardinalities([ArgumentCardinality::Repeated]),
+        TvfDef::new("f", tvf_columns())
+            .with_arguments([TvfArgument::Relation(schema.clone())])
+            .with_cardinalities([ArgumentCardinality::Repeated]),
+        TvfDef::new("f", tvf_columns())
+            .with_arguments([TvfArgument::Relation(schema.clone())])
+            .with_cardinalities([ArgumentCardinality::Optional]),
+        TvfDef::new("f", tvf_columns())
+            .with_arguments([TvfArgument::Relation(schema)])
+            .with_argument_options([named("input")]),
+        TvfDef::new("f", tvf_columns())
+            .with_arguments([TvfArgument::AnyRelation])
+            .with_cardinalities([ArgumentCardinality::Optional])
+            .with_argument_options([ArgumentOptions {
+                default: Some(DefaultValue::Int64(1)),
+                ..ArgumentOptions::default()
+            }]),
+    ];
+    for tvf in unsupported {
+        let catalog = tvf_catalog_with_t(tvf);
+        let result = module.analyze_statement_in("SELECT * FROM f(TABLE t)", &catalog);
+        assert!(
+            matches!(result, Err(Error::Protocol(_))),
+            "expected a Protocol error, got: {result:?}"
+        );
+    }
+    // The module is still usable: the rejection happened before any guest call.
+    assert!(module.analyze_statement("SELECT 1").is_ok());
+}
+
+#[test]
+fn tvf_rejects_inconsistent_argument_metadata() {
+    let mut module = Module::new().unwrap();
+    let scalar =
+        || TvfDef::new("f", tvf_columns()).with_arguments([TvfArgument::Scalar(ColumnType::Int64)]);
+    let invalid = [
+        scalar().with_cardinalities([ArgumentCardinality::Required, ArgumentCardinality::Optional]),
+        scalar().with_argument_options([ArgumentOptions::default(), ArgumentOptions::default()]),
+        // A default needs an optional argument.
+        scalar().with_argument_options([ArgumentOptions {
+            default: Some(DefaultValue::Int64(1)),
+            ..named("b")
+        }]),
+        // A non-default kind needs a name.
+        scalar().with_argument_options([ArgumentOptions {
+            named_kind: NamedArgumentKind::NamedOnly,
+            ..ArgumentOptions::default()
+        }]),
+    ];
+    for tvf in invalid {
+        let catalog = tvf_catalog_with_t(tvf);
+        let result = module.analyze_statement_in("SELECT * FROM f(1)", &catalog);
+        assert!(
+            matches!(result, Err(Error::Protocol(_))),
+            "expected a Protocol error, got: {result:?}"
+        );
+    }
 }
