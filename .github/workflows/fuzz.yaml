@@ -1,0 +1,99 @@
+name: fuzz
+
+# PRs get a ~60s smoke per target (a quick regression net, not a guarantee); the
+# nightly schedule runs each target much longer. Neither is a required check:
+# fuzzing is non-deterministic, so a red run is a finding to triage, not a
+# merge gate. A failing run uploads the crashing input as an artifact.
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'src/**'
+      - 'fuzz/**'
+      - 'tests/data/sql_corpus.sql'
+      - 'Cargo.toml'
+      - 'build_helpers.rs'
+      - 'build.rs'
+      - '.github/workflows/fuzz.yaml'
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: 'Seconds to run each target'
+        default: '600'
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fuzz:
+    name: fuzz ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    # Fuzz time plus a cold wasmtime build and the install steps.
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [parse_format, format_idempotent, analyze]
+    env:
+      # 60s on PRs, 20 min nightly, overridable by hand.
+      FUZZ_SECONDS: ${{ github.event_name == 'schedule' && '1200' || github.event.inputs.seconds || '60' }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Install Rust nightly
+        # cargo-fuzz needs sanitizer flags only nightly accepts.
+        run: |
+          rustup toolchain install nightly --profile minimal
+          rustup default nightly
+
+      - name: Cache cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: fuzz
+
+      - name: Install cargo-fuzz
+        uses: taiki-e/install-action@v2.90.16
+        with:
+          tool: cargo-fuzz
+
+      - name: Restore the corpus
+        # Keeps what earlier runs discovered, so the nightly run builds on it
+        # instead of restarting from the seeds. The unique key saves a fresh copy
+        # each run; restore-keys picks up the latest one.
+        uses: actions/cache@v6.1.0
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+
+      - name: Seed the corpus from the test SQL
+        # One statement per file: libFuzzer mutates whole inputs, so this starts
+        # it from real GoogleSQL instead of random bytes.
+        run: |
+          mkdir -p fuzz/corpus/${{ matrix.target }} fuzz/seed
+          split -l 1 -a 4 tests/data/sql_corpus.sql fuzz/seed/s
+
+      - name: Fuzz ${{ matrix.target }}
+        # The wasmtime engine, like the main `test` workflow: the default
+        # `native-ffi` cdylib is a prebuilt Release asset this job does not fetch.
+        # `--target` because the prebuilt cargo-fuzz binary is a musl build and would
+        # otherwise default to the musl target, which lacks `std` here.
+        # `-s none`: the parser runs as wasm, which ASAN cannot see into, and an
+        # ASAN build made the first `Module::new()` take over two minutes in CI.
+        # `-timeout` stays generous for slow runner inputs.
+        # Findings are failures of this step; libFuzzer writes the crashing input
+        # to fuzz/artifacts/<target>/.
+        run: |
+          cargo fuzz run ${{ matrix.target }} --target x86_64-unknown-linux-gnu -s none --no-default-features --features wasmtime \
+            fuzz/corpus/${{ matrix.target }} fuzz/seed -- \
+            -max_total_time="$FUZZ_SECONDS" -timeout=120 -rss_limit_mb=4096
+
+      - name: Upload crashing input
+        if: failure()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: fuzz-crash-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}/
+          if-no-files-found: ignore

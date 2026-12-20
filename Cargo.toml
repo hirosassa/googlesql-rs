@@ -18,7 +18,7 @@ links = "guest_ffi"
 keywords = ["googlesql", "zetasql", "sql", "parser", "wasm"]
 categories = ["database", "parser-implementations", "api-bindings"]
 # Keep development-only files out of the published crate.
-exclude = [".github/", ".workspace_cache/", "codecov.yml"]
+exclude = [".github/", ".workspace_cache/", "codecov.yml", "fuzz/"]
 
 [workspace]
 # `native/guest` is an optional path-dependency that lives inside this repo, so
@@ -132,6 +132,8 @@ zstd = "0.14"
 
 [dev-dependencies]
 criterion = "0.8"
+# Grammar-based generators for tests/property.rs.
+proptest = "1"
 
 # Benchmarks live in benches/queries.rs and use criterion's own harness. They
 # are excluded from `cargo test`; run them explicitly with `cargo bench`.

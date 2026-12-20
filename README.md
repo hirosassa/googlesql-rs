@@ -460,6 +460,48 @@ Deeply nested SQL is bounded by the guest call-depth limit (see
 `Error::Wasm` once the limit trips, after which that `Module` is poisoned and must be
 re-created.
 
+## Fuzzing and property tests
+
+Two layers check the parser, formatter and analyzer against the real engine (no mocks):
+
+- **Property tests** run under a plain `cargo test` (`tests/property.rs`). Every SQL
+  string the other tests use, plus a small `proptest` grammar of expressions, `SELECT`,
+  `JOIN` and subqueries, must satisfy: whatever `format_sql` accepts re-parses, and
+  `format(format(x)) == format(x)`. `proptest` draws a fresh random seed each run, so a latent formatter bug can surface
+  as an intermittent failure (re-run with the printed minimal input). They run on
+  whichever engine is enabled, so CI covers
+  both `wasmtime` and `native-ffi`.
+- **Fuzz targets** live in [`fuzz/`](fuzz) (a separate crate, nightly +
+  [`cargo-fuzz`](https://rust-fuzz.github.io/book/cargo-fuzz.html)):
+
+  | target | checks |
+  | --- | --- |
+  | `parse_format` | `parse_statement` and `format_sql` never panic, abort or hang |
+  | `format_idempotent` | accepted input formats to re-parsable, idempotent text |
+  | `analyze` | `analyze_statement_with_catalog` on a fixed two-table catalog never panics |
+
+```sh
+cargo install cargo-fuzz
+cd fuzz
+# wasmtime engine; drop the flags for the default native-ffi cdylib
+cargo +nightly fuzz run parse_format --no-default-features --features wasmtime -- -max_total_time=60
+```
+
+A `GoogleSql` error is the normal answer for bad input; any other `Error` (a trap or a
+protocol mismatch) counts as a crash. A crashing input is saved under
+`fuzz/artifacts/<target>/`; reduce it with `cargo fuzz tmin` and add it to `tests/` as a
+regression test.
+
+**What this does and does not guarantee.** CI runs a ~60 s smoke per target on pull
+requests and a longer run nightly (`.github/workflows/fuzz.yaml`, not a required check).
+That is evidence against crashes and formatter round-trip regressions in the explored
+input space, not a proof: the parser itself runs as uninstrumented wasm/native code, so
+libFuzzer's coverage feedback sees only the Rust host side and mutation is close to
+random around the seed corpus; inputs are capped at 1 KiB (deeper nesting hits the
+documented call-depth limit); only the formatter's
+idempotence/re-parsability is checked (not that the output means the same thing as the
+input), and analysis is exercised against one small catalog.
+
 ## Building
 
 The first build downloads the prebuilt artifact for the selected backend: the

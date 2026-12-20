@@ -114,6 +114,25 @@ fn unary_expression_node_exposes_its_operator() {
     assert_eq!(parsed.root().unary_operator(), None);
 }
 
+/// proto3 omits an empty string field, so the guest sends nothing for `''` and
+/// `b''`; that must read back as an empty value, not a protocol error.
+#[test]
+fn empty_string_and_bytes_literals_parse() {
+    use googlesql::Literal;
+    let mut module = Module::new().unwrap();
+
+    let parsed = module.parse_expression("''").unwrap();
+    assert_eq!(
+        parsed.root().literal(),
+        Some(&Literal::String(String::new()))
+    );
+    let parsed = module.parse_expression("b''").unwrap();
+    assert_eq!(parsed.root().literal(), Some(&Literal::Bytes(Vec::new())));
+
+    // The statement entry points walk the same nodes.
+    module.parse_statement("SELECT '', b''").unwrap();
+}
+
 #[test]
 fn literal_nodes_expose_their_typed_values() {
     use googlesql::Literal;

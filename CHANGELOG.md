@@ -58,6 +58,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to fail the engine's `default_value_type != nullptr` check. The type is now
   derived from the default and sent as `default_value_type` for templates only; a
   fixed-type argument must leave it unset, which it still does (#241).
+- Parsing an empty string or bytes literal (`''`, `b''`) no longer fails with a
+  `Protocol` error: the guest omits an empty proto3 field, which is now read as an empty
+  value. Found by the new formatter property tests.
 - `Module::parse_statement`, `parse_expression` and `parse_type` errors now carry a
   `SqlError::location()`. The parser's position travels in a payload the wasm
   boundary drops, so it is recovered on the failure path only by re-analyzing the
@@ -102,6 +105,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or named `TvfArgument::Relation(schema)` and a default on any relation argument abort
   the guest in the engine, so they are rejected with `Error::Protocol` before any engine
   call (see the README's Limitations).
+- Formatter property tests (`tests/property.rs`): idempotence and re-parsability over the
+  existing test SQL and a `proptest` grammar, on both the `wasmtime` and `native-ffi`
+  engines; plus `cargo-fuzz` targets in `fuzz/` (`parse_format`, `format_idempotent`,
+  `analyze`) with a PR smoke run and a nightly run in CI.
 - `ErrorLocation::token_span` and `SqlError::span`: the byte range of the source
   token an error points at (identifier, quoted literal or single character; empty
   at end of input). `GoogleSQL` reports only where an error starts, so the end is
