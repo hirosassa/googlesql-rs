@@ -194,7 +194,7 @@ impl Module {
     /// where applicable, an unresolved name), and [`Error::Wasm`], [`Error::Memory`] or
     /// [`Error::Protocol`] on an engine, memory or response-contract failure.
     pub fn parse_statement(&mut self, sql: &str) -> Result<ParsedStatement, Error> {
-        self.with_frees(|module| {
+        let result = self.with_frees(|module| {
             let options = module.acquire_parser_options()?;
             let (canonical_sql, root) =
                 module.parse_with_options(sql, options.ptr(), MID_PARSE_STATEMENT)?;
@@ -202,7 +202,8 @@ impl Module {
                 canonical_sql,
                 root,
             })
-        })
+        });
+        self.locate_parse_error(result, |module| module.analyze_statement(sql))
     }
 
     /// Parses a bare SQL expression (a fragment such as `a + 1`, not a full
@@ -221,7 +222,7 @@ impl Module {
     /// where applicable, an unresolved name), and [`Error::Wasm`], [`Error::Memory`] or
     /// [`Error::Protocol`] on an engine, memory or response-contract failure.
     pub fn parse_expression(&mut self, sql: &str) -> Result<ParsedExpression, Error> {
-        self.with_frees(|module| {
+        let result = self.with_frees(|module| {
             let options = module.acquire_parser_options()?;
             let (canonical_sql, root) =
                 module.parse_with_options(sql, options.ptr(), MID_PARSE_EXPRESSION)?;
@@ -229,6 +230,9 @@ impl Module {
                 canonical_sql,
                 root,
             })
+        });
+        self.locate_parse_error(result, |module| {
+            module.analyze_expression(sql, &[]).map(drop)
         })
     }
 
@@ -247,7 +251,7 @@ impl Module {
     /// where applicable, an unresolved name), and [`Error::Wasm`], [`Error::Memory`] or
     /// [`Error::Protocol`] on an engine, memory or response-contract failure.
     pub fn parse_type(&mut self, sql: &str) -> Result<ParsedType, Error> {
-        self.with_frees(|module| {
+        let result = self.with_frees(|module| {
             let options = module.acquire_parser_options()?;
             let (canonical_sql, root) =
                 module.parse_with_options(sql, options.ptr(), MID_PARSE_TYPE)?;
@@ -255,7 +259,8 @@ impl Module {
                 canonical_sql,
                 root,
             })
-        })
+        });
+        self.locate_parse_error(result, |module| module.analyze_type(sql, &[]).map(drop))
     }
 
     /// Parses a `GoogleSQL` script into a single AST rooted at a script node.
@@ -432,6 +437,30 @@ impl Module {
         pb::append_handle(&mut req, 2, language_ptr);
         let resp = self.invoke(SVC_PARSER_OPTIONS, MID_SET_PARSER_LANGUAGE_OPTIONS, &req)?;
         check_error(&resp)
+    }
+
+    /// Attaches a position to a parser syntax error.
+    ///
+    /// The parser's errors reach the host without a position (it travels in a
+    /// payload the wasm boundary drops), but the analyzer renders the very same
+    /// error with an `[at line:column]` suffix. On the failure path only, `reanalyze`
+    /// re-runs the input through the matching analyzer entry point and its position
+    /// is adopted, provided the messages agree; any mismatch or failure leaves the
+    /// original error untouched.
+    fn locate_parse_error<T>(
+        &mut self,
+        result: Result<T, Error>,
+        reanalyze: impl FnOnce(&mut Self) -> Result<(), Error>,
+    ) -> Result<T, Error> {
+        match result {
+            Err(Error::GoogleSql(err)) if err.location().is_none() => {
+                if let Err(Error::GoogleSql(located)) = reanalyze(self) {
+                    return Err(Error::GoogleSql(err.with_location_of(&located)));
+                }
+                Err(Error::GoogleSql(err))
+            }
+            other => other,
+        }
     }
 
     /// Parses using a pre-built `ParserOptions` handle and the given parser

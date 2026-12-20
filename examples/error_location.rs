@@ -1,4 +1,5 @@
-//! Read the source position of a `GoogleSQL` error from `SqlError`.
+//! Read the source position of a `GoogleSQL` error (line, column, byte offset and
+//! token span) from `SqlError`.
 //!
 //! Run with: `cargo run --example error_location`
 
@@ -25,6 +26,13 @@ fn main() -> Result<(), googlesql::Error> {
             match err.location() {
                 Some(loc) => println!("at      : line {}, column {}", loc.line(), loc.column()),
                 None => println!("at      : (no location reported)"),
+            }
+            if let (Some(loc), Some(span)) = (err.location(), err.span(sql)) {
+                println!("offset  : {:?}", loc.offset(sql));
+                println!(
+                    "token   : {} (bytes {span:?})",
+                    sql.get(span.clone()).unwrap_or_default()
+                );
             }
         }
         Err(other) => println!("other error: {other}"),

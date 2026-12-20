@@ -107,3 +107,10 @@ fn function_options_change_analysis() {
 fn function_signature_options_change_analysis() {
     common::assert_function_signature_options_change_analysis(Module::new_native);
 }
+
+/// Parse, analyze and format errors all carry a position whose offset and token
+/// span land on the offending token.
+#[test]
+fn native_error_locations_are_structured() {
+    common::assert_error_locations(Module::new_native);
+}

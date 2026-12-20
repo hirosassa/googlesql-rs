@@ -8,6 +8,12 @@
     reason = "test code"
 )]
 
+#[expect(
+    dead_code,
+    reason = "shared with the native-engine tests, which use the rest"
+)]
+mod common;
+
 use googlesql::{ColumnDef, ColumnType, Error, Module, SqlErrorKind, TableDef};
 
 fn users() -> Vec<TableDef> {
@@ -109,4 +115,9 @@ fn error_caret_snippet_marks_the_syntax_error_position() {
         .expect("located syntax error yields a snippet");
     // The caret sits under column 14: 13 spaces then `^`.
     assert_eq!(snippet, format!("{sql}\n{}^", " ".repeat(13)));
+}
+
+#[test]
+fn parse_analyze_and_format_errors_carry_structured_locations() {
+    common::assert_error_locations(Module::new);
 }

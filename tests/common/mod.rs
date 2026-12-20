@@ -5,6 +5,7 @@
 //! against the default wasmtime engine.
 #![allow(
     clippy::expect_used,
+    clippy::panic,
     reason = "test code: a failed setup step should surface as a panic"
 )]
 
@@ -1229,5 +1230,61 @@ pub fn assert_template_function_resolution_matches_wasmtime(new: fn() -> Result<
             format!("{:?}", wasmtime.analyze_output_columns_in(sql, &catalog)),
             "template resolution differs for {sql}",
         );
+    }
+}
+
+/// Parse, analyze and format must each report a syntax error's position, and the
+/// derived byte offset and token span must land on the offending token — the same
+/// answer whichever engine runs the call.
+pub fn assert_error_locations(new: fn() -> Result<Module, Error>) {
+    // (sql, expected (line, column), expected text of the token span)
+    let cases: [(&str, (usize, usize), &str); 3] = [
+        ("SELECT a FROM", (1, 14), ""),
+        ("SELECT 1 +  , 2", (1, 13), ","),
+        ("SELECT\n  1 +  , 2", (2, 8), ","),
+    ];
+    let mut module = new().expect("construct the engine under test");
+    for (sql, (line, column), token) in cases {
+        let errors = [
+            ("parse_statement", module.parse_statement(sql).map(drop)),
+            ("analyze_statement", module.analyze_statement(sql)),
+            ("format_sql", module.format_sql(sql).map(drop)),
+        ];
+        for (api, result) in errors {
+            let Err(Error::GoogleSql(err)) = result else {
+                panic!("{api}({sql:?}) must be a GoogleSql error, got {result:?}");
+            };
+            let loc = err
+                .location()
+                .unwrap_or_else(|| panic!("{api}({sql:?}) lost its location: {err}"));
+            assert_eq!((loc.line(), loc.column()), (line, column), "{api}({sql:?})");
+            let span = err
+                .span(sql)
+                .unwrap_or_else(|| panic!("{api}({sql:?}) has no span"));
+            assert_eq!(
+                sql.get(span.clone()),
+                Some(token),
+                "{api}({sql:?}) {span:?}"
+            );
+            assert_eq!(
+                span.start,
+                loc.offset(sql).expect("offset"),
+                "{api}({sql:?})"
+            );
+        }
+    }
+
+    // Expression and type parsers report positions too.
+    for (api, result) in [
+        (
+            "parse_expression",
+            module.parse_expression("1 +  , 2").map(drop),
+        ),
+        ("parse_type", module.parse_type("ARRAY<>").map(drop)),
+    ] {
+        let Err(Error::GoogleSql(err)) = result else {
+            panic!("{api} must be a GoogleSql error, got {result:?}");
+        };
+        assert!(err.location().is_some(), "{api} lost its location: {err}");
     }
 }

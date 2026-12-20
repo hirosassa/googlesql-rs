@@ -295,7 +295,12 @@ SELECT x FROM nope
 
 Every fallible call returns `Error`. A problem reported by GoogleSQL itself
 surfaces as `Error::GoogleSql`, carrying a `SqlError` whose `location()` gives
-the offending line and column when GoogleSQL supplied one.
+the offending line and column when GoogleSQL supplied one. Parse, analyze and
+format errors all carry a location (the script parsers `parse_script`,
+`parse_statements` and `parse_script_statements` do not). `location().offset(sql)`
+resolves it to a byte offset and `span(sql)` to the byte range of the offending
+token; GoogleSQL reports only where an error starts, so that range is inferred from
+the source text.
 
 ```rust
 use googlesql::Error;
@@ -304,6 +309,10 @@ if let Err(Error::GoogleSql(err)) = module.analyze_output_columns("SELECT missin
     println!("{}", err.message());        // Unrecognized name: missing_col [at 1:8]
     if let Some(loc) = err.location() {
         println!("line {}, column {}", loc.line(), loc.column()); // line 1, column 8
+    }
+    let sql = "SELECT missing_col FROM users";
+    if let Some(span) = err.span(sql) {
+        println!("{}", &sql[span]);       // missing_col
     }
 }
 ```
@@ -361,7 +370,7 @@ cargo run --example error_location
 
 **Errors**
 
-- ✅ Structured error locations (`SqlError::location` → `ErrorLocation`: line and column of a GoogleSQL error)
+- ✅ Structured error locations (`SqlError::location` → `ErrorLocation`: line, column, byte offset and token span of a GoogleSQL error, for parse, analyze and format errors)
 
 ### Limitations
 
