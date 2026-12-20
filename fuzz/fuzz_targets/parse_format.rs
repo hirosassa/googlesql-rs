@@ -23,7 +23,17 @@ fn engine_ok<T>(what: &str, sql: &str, r: Result<T, Error>) {
     }
 }
 
-fuzz_target!(|data: &[u8]| {
+fuzz_target!(
+    // Build the `Module` before the first input: libFuzzer's hang timeout does
+    // not cover initialization, and instantiation is by far the slowest step.
+    init: {
+        ENGINE.with(|e| {
+            e.borrow_mut()
+                .run(|_| Ok(()))
+                .expect("engine failed to start");
+        });
+    },
+    |data: &[u8]| {
     let Some(sql) = support::sql_text(data) else {
         return;
     };
@@ -32,4 +42,5 @@ fuzz_target!(|data: &[u8]| {
         engine_ok("parse_statement", sql, e.run(|m| m.parse_statement(sql)));
         engine_ok("format_sql", sql, e.run(|m| m.format_sql(sql)));
     });
-});
+}
+);

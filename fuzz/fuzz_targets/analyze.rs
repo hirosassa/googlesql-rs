@@ -45,7 +45,17 @@ fn catalog() -> Vec<TableDef> {
     ]
 }
 
-fuzz_target!(|data: &[u8]| {
+fuzz_target!(
+    // Build the `Module` before the first input: libFuzzer's hang timeout does
+    // not cover initialization, and instantiation is by far the slowest step.
+    init: {
+        ENGINE.with(|e| {
+            e.borrow_mut()
+                .run(|_| Ok(()))
+                .expect("engine failed to start");
+        });
+    },
+    |data: &[u8]| {
     let Some(sql) = support::sql_text(data) else {
         return;
     };
@@ -59,4 +69,5 @@ fuzz_target!(|data: &[u8]| {
             Err(err) => panic!("analyze engine failure on {sql:?}: {err}"),
         }
     });
-});
+}
+);
