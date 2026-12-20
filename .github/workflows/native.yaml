@@ -243,8 +243,15 @@ jobs:
         run: cargo metadata --features native --format-version 1 >/dev/null
 
   native-ffi:
-    name: native-ffi backend (C-ABI cdylib)
-    runs-on: ubuntu-latest
+    name: native-ffi backend (C-ABI cdylib, ${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # `ubuntu-24.04-arm` covers the aarch64-unknown-linux-gnu prebuilt target
+        # (shipped by native-ffi-release.yml) end to end: dev-profile cdylib,
+        # differential test, and the download+verify path.
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
     # `native-ffi` is the default feature, so every main-crate `cargo` step below
     # resolves the cdylib; point them all at the dev-profile build produced in
     # this job. The download-path step unsets this deliberately to exercise the
@@ -372,3 +379,51 @@ jobs:
           echo "${host} ${sha}" | scripts/update-native-ffi-pins.sh "$tag"
           env -u GUEST_FFI_LIB GUEST_FFI_URL_BASE="file://$rel" \
             cargo test --features wasmtime --test native_ffi
+
+  # SPIKE (temporary): can the wasm2rs-generated guest be built as a cdylib with
+  # MSVC? Records build time, the produced .dll/.lib names and the DLL's exports.
+  native-ffi-windows-spike:
+    name: native-ffi windows spike
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout googlesql-rs
+        uses: actions/checkout@v7.0.1
+        with:
+          path: googlesql-rs
+      - name: Checkout wasm2rs
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: hirosassa/wasm2rs
+          ref: ${{ env.WASM2RS_REF }}
+          path: wasm2rs
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Install wasm-tools
+        uses: taiki-e/install-action@v2.90.16
+        with:
+          tool: wasm-tools
+      - name: Fetch the pinned googlesql.wasm
+        working-directory: googlesql-rs
+        run: |
+          set -euo pipefail
+          url=$(grep -oE 'https://github\.com/goccy/[^"]+\.wasm' build.rs | head -1)
+          curl -fsSL --retry 3 "$url" -o "$RUNNER_TEMP/googlesql.wasm"
+          echo "GOOGLESQL_WASM=$RUNNER_TEMP/googlesql.wasm" >>"$GITHUB_ENV"
+      - name: Generate the guest
+        working-directory: googlesql-rs
+        env:
+          WASM2RS_DIR: ${{ github.workspace }}/wasm2rs
+        run: scripts/gen-native-guest.sh
+      - name: Build the guest-ffi cdylib (release) and report
+        working-directory: googlesql-rs
+        run: |
+          set -x
+          start=$(date +%s)
+          cargo build --release --manifest-path native/guest-ffi/Cargo.toml || echo "SPIKE_BUILD_FAILED"
+          echo "build seconds: $(( $(date +%s) - start ))"
+          ls -la native/guest-ffi/target/release || true
