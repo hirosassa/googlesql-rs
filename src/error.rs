@@ -69,6 +69,48 @@ impl ErrorLocation {
         line_start.checked_add(within)
     }
 
+    /// The byte range of the token that starts at this position in `sql`.
+    ///
+    /// `GoogleSQL` reports only where an error starts, never where it ends, so the
+    /// end is inferred from the source text and is a best-effort heuristic: an
+    /// identifier, keyword or number extends over its word characters
+    /// (alphanumerics, `_`), a quoted literal or identifier over its closing quote
+    /// (a backslash escapes the next character), and any other character is one
+    /// code point wide. A position at the end of the input (the usual place for an
+    /// "unexpected end of statement" error) yields an empty range. Returns `None`
+    /// under the same conditions as [`offset`](Self::offset).
+    #[must_use]
+    pub fn token_span(&self, sql: &str) -> Option<std::ops::Range<usize>> {
+        let start = self.offset(sql)?;
+        let rest = sql.get(start..)?;
+        let mut chars = rest.char_indices();
+        let Some((_, first)) = chars.next() else {
+            return Some(start..start);
+        };
+        let len = if first == '\'' || first == '"' || first == '`' {
+            let mut escaped = false;
+            let mut end = first.len_utf8();
+            for (i, c) in chars {
+                end = i.checked_add(c.len_utf8())?;
+                if escaped {
+                    escaped = false;
+                } else if c == '\\' {
+                    escaped = true;
+                } else if c == first {
+                    break;
+                }
+            }
+            end
+        } else if is_word_char(first) {
+            chars
+                .find(|&(_, c)| !is_word_char(c))
+                .map_or(rest.len(), |(i, _)| i)
+        } else {
+            first.len_utf8()
+        };
+        Some(start..start.checked_add(len)?)
+    }
+
     /// Parses `GoogleSQL`'s trailing ` [at line:column]` suffix, if present.
     ///
     /// `GoogleSQL` appends the position as the last token of the message, e.g.
@@ -92,6 +134,10 @@ impl ErrorLocation {
             column: column.parse().ok()?,
         })
     }
+}
+
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
 }
 
 /// A coarse category for a [`SqlError`], derived from its message text.
@@ -157,17 +203,46 @@ impl SqlError {
     /// The source position `GoogleSQL` attributed the error to, or `None` when the
     /// message carried no `[at line:column]` suffix.
     ///
-    /// The analyzer entry points ([`Module::analyze_statement`](crate::Module::analyze_statement)
-    /// and friends) attach this suffix to every error, including syntax errors
-    /// they surface while parsing. Errors from
-    /// [`Module::parse_statement`](crate::Module::parse_statement), however, arrive
-    /// without a position: `GoogleSQL` emits parser errors with the location in a
-    /// structured payload that the wasm boundary drops, and the parser's error
-    /// message mode is not settable through the exposed ABI. For a located syntax
-    /// error, analyze the statement instead of parsing it.
+    /// The analyzer and formatter entry points attach this suffix to every error,
+    /// including syntax errors they surface while parsing. `GoogleSQL` emits parser
+    /// errors with the location in a structured payload that the wasm boundary
+    /// drops, so [`Module::parse_statement`](crate::Module::parse_statement),
+    /// [`parse_expression`](crate::Module::parse_expression) and
+    /// [`parse_type`](crate::Module::parse_type) recover it on the failure path by
+    /// re-analyzing the input. The script parsers
+    /// ([`parse_script`](crate::Module::parse_script),
+    /// [`parse_statements`](crate::Module::parse_statements) and
+    /// [`parse_script_statements`](crate::Module::parse_script_statements)) do not,
+    /// so their errors carry no location; analyze or format the script to get one.
     #[must_use]
     pub const fn location(&self) -> Option<ErrorLocation> {
         self.location
+    }
+
+    /// The byte range of the source token this error points at, or `None` when the
+    /// error has no location or the location does not fall within `sql`.
+    ///
+    /// A convenience for [`ErrorLocation::token_span`]; the same best-effort caveat
+    /// applies, since `GoogleSQL` reports where an error starts but not where it
+    /// ends. An error at the end of the input yields an empty range.
+    #[must_use]
+    pub fn span(&self, sql: &str) -> Option<std::ops::Range<usize>> {
+        self.location?.token_span(sql)
+    }
+
+    /// Adopts the position of `located` when this error has none and `located` is
+    /// the same message with a position suffix appended.
+    ///
+    /// Used to recover the position of a parser error, which the wasm boundary
+    /// delivers without one, from the analyzer's rendering of the same error.
+    pub(crate) fn with_location_of(mut self, located: &Self) -> Self {
+        if self.location.is_none()
+            && located.location.is_some()
+            && located.message.starts_with(&self.message)
+        {
+            self.location = located.location;
+        }
+        self
     }
 
     /// The coarse category of this error, derived from its message text.
@@ -299,6 +374,92 @@ mod tests {
         };
         let offset = loc.offset(sql).expect("in range");
         assert!(sql[offset..].starts_with("missing_col"), "offset {offset}");
+    }
+
+    #[test]
+    fn token_span_covers_an_identifier() {
+        let sql = "SELECT missing_col FROM t";
+        let loc = ErrorLocation { line: 1, column: 8 };
+        assert_eq!(loc.token_span(sql), Some(7..18));
+    }
+
+    #[test]
+    fn token_span_covers_a_quoted_literal_with_escapes() {
+        let sql = r"SELECT 'it\'s', 2";
+        let loc = ErrorLocation { line: 1, column: 8 };
+        let span = loc.token_span(sql).expect("in range");
+        assert_eq!(&sql[span], r"'it\'s'");
+    }
+
+    #[test]
+    fn token_span_of_punctuation_is_one_code_point() {
+        let sql = "SELECT 1 +  ， 2";
+        let loc = ErrorLocation {
+            line: 1,
+            column: 13,
+        };
+        let span = loc.token_span(sql).expect("in range");
+        assert_eq!(&sql[span], "，");
+    }
+
+    #[test]
+    fn token_span_counts_multibyte_identifier_in_bytes() {
+        let sql = "SELECT '日本語' AS x, 列名 FROM t";
+        let loc = ErrorLocation {
+            line: 1,
+            column: 20,
+        };
+        let span = loc.token_span(sql).expect("in range");
+        assert_eq!(&sql[span], "列名");
+    }
+
+    #[test]
+    fn token_span_at_end_of_input_is_empty() {
+        let sql = "SELECT a FROM";
+        let loc = ErrorLocation {
+            line: 1,
+            column: 14,
+        };
+        assert_eq!(loc.token_span(sql), Some(sql.len()..sql.len()));
+    }
+
+    #[test]
+    fn token_span_unterminated_quote_runs_to_the_line_end() {
+        let sql = "SELECT 'abc";
+        let loc = ErrorLocation { line: 1, column: 8 };
+        assert_eq!(loc.token_span(sql), Some(7..11));
+    }
+
+    #[test]
+    fn token_span_out_of_range_is_none() {
+        let loc = ErrorLocation { line: 9, column: 1 };
+        assert_eq!(loc.token_span("SELECT 1"), None);
+    }
+
+    #[test]
+    fn span_is_none_without_a_location() {
+        assert_eq!(SqlError::from("Syntax error: x").span("SELECT 1"), None);
+    }
+
+    #[test]
+    fn with_location_of_adopts_only_a_matching_located_message() {
+        let bare = SqlError::from("Syntax error: Unexpected end of statement");
+        let located = SqlError::from("Syntax error: Unexpected end of statement [at 1:14]");
+        let adopted = bare.clone().with_location_of(&located);
+        assert_eq!(adopted.location(), located.location());
+        // The original message is kept verbatim.
+        assert_eq!(adopted.message(), bare.message());
+
+        // A different message must not borrow someone else's position.
+        let other = SqlError::from("Unrecognized name: x [at 1:8]");
+        assert_eq!(bare.with_location_of(&other).location(), None);
+        // An error that already has a position keeps it.
+        let first = SqlError::from("Syntax error: x [at 2:3]");
+        let again = SqlError::from("Syntax error: x [at 9:9]");
+        assert_eq!(
+            first.clone().with_location_of(&again).location(),
+            first.location()
+        );
     }
 
     #[test]

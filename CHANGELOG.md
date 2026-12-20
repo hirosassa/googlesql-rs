@@ -14,11 +14,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `Module::parse_statement`, `parse_expression` and `parse_type` errors now carry a
+  `SqlError::location()`. The parser's position travels in a payload the wasm
+  boundary drops, so it is recovered on the failure path only by re-analyzing the
+  input and adopting the position when the messages agree. The script parsers
+  (`parse_script`, `parse_statements`, `parse_script_statements`) still report no
+  location.
 - `ArgumentOptions` with a non-default `named_kind` but no `name` is now rejected with
   an error instead of being silently built as an ordinary argument.
 
 ### Added
 
+- `ErrorLocation::token_span` and `SqlError::span`: the byte range of the source
+  token an error points at (identifier, quoted literal or single character; empty
+  at end of input). `GoogleSQL` reports only where an error starts, so the end is
+  inferred from the source text. Additive: `Error`, `SqlError` and `ErrorLocation`
+  are unchanged, so this is not a breaking change.
 - `SignatureDef::with_cardinalities` and `ArgumentCardinality`: mark a signature's
   arguments as required, optional (at most once) or repeated (zero or more times).
   Probing #216 showed the ABI's `NewFunctionArgumentType*` constructors take only a
