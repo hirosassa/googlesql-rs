@@ -452,6 +452,14 @@ goccy/googlesql-wasm exposes, so they are not part of the API:
   `FunctionSignatureOptions`, with `Error::Protocol`. Use a
   `FunctionDef` if you need named or default arguments
   ([#240](https://github.com/hirosassa/googlesql-rs/issues/240)).
+- `QUALIFY` is a non-reserved keyword, and GoogleSQL's own formatter mishandles a
+  column named `QUALIFY` that has an alias: `Module::format_sql("SELECT 1,QUALIFY W")`
+  returns `SELECT\n  1\nQUALIFY W;`. The comma is dropped and the column becomes a
+  `QUALIFY` clause. The output still parses, but as a different statement, so the
+  meaning changes silently. The text comes from upstream's unparser
+  ([#251](https://github.com/hirosassa/googlesql-rs/issues/251)). Backtick-quote the
+  name (`` `QUALIFY` W ``) or qualify it (`t.QUALIFY W`) and it formats correctly. An
+  unquoted, unqualified `QUALIFY` without an alias is a syntax error to begin with.
 - `EnableMaximumLanguageFeaturesForDevelopment` is internal to upstream and is
   intentionally not exposed. Without any setting the maximum feature set is enabled.
 

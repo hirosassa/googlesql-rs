@@ -48,6 +48,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
+- README Limitations now documents that `format_sql` silently turns an aliased column
+  named `QUALIFY` into a `QUALIFY` clause (upstream unparser, #251), with the workaround
+  (backtick-quote or qualify the name); a test pins the current output on both backends.
 - `Module::set_supported_statement_kinds` now documents that `SELECT` is always
   admitted once any statement-kind restriction is set, and a test pins it.
 
