@@ -7,7 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `TvfArgument::Relation(schema)` can now be named when it is required (#261). The schema
+  is still enforced through the name, e.g. `f(r => (SELECT 1 AS a))`.
+
 ### Changed
+
+- The `Error::Protocol` messages for rejected TVF relation arguments now state the cause:
+  a repeated relation is unsupported upstream (permanent), and an optional
+  `Relation(schema)` waits on a googlesql-wasm update (#247). The README Limitations
+  entry is split accordingly.
 
 - **BREAKING:** `ProcedureDef` is now `#[non_exhaustive]` and holds a
   `signature: SignatureDef` instead of `arguments: Vec<ColumnType>`, so it can no longer

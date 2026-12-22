@@ -200,6 +200,8 @@ const FIELD_ARGUMENT_PROTO_TYPE: u32 = 2;
 const FIELD_ARGUMENT_PROTO_OPTIONS: u32 = 3;
 const FIELD_ARGUMENT_PROTO_NUM_OCCURRENCES: u32 = 4;
 const FIELD_ARGUMENT_OPTIONS_PROTO_CARDINALITY: u32 = 1;
+const FIELD_ARGUMENT_OPTIONS_PROTO_EXTRA_RELATION_COLUMNS_ALLOWED: u32 = 9;
+const FIELD_ARGUMENT_OPTIONS_PROTO_RELATION_INPUT_SCHEMA: u32 = 10;
 const FIELD_ARGUMENT_OPTIONS_PROTO_ARGUMENT_NAME: u32 = 11;
 const FIELD_ARGUMENT_OPTIONS_PROTO_DEFAULT_VALUE: u32 = 17;
 const FIELD_ARGUMENT_OPTIONS_PROTO_DEFAULT_VALUE_TYPE: u32 = 18;
@@ -282,6 +284,12 @@ const MID_NEW_GRAPH_PROPERTY_DECLARATION: i32 = 0;
 
 const SVC_GRAPH_PROPERTY_DEFINITION: i32 = 1372;
 const MID_NEW_GRAPH_PROPERTY_DEFINITION: i32 = 0;
+
+/// Field numbers of a `TVFRelationProto` (its repeated columns) and of a
+/// `TVFRelationColumnProto` (name and type), the wire form of a relation schema.
+const FIELD_TVF_RELATION_PROTO_COLUMN: u32 = 1;
+const FIELD_TVF_RELATION_COLUMN_PROTO_NAME: u32 = 1;
+const FIELD_TVF_RELATION_COLUMN_PROTO_TYPE: u32 = 2;
 
 /// Field numbers of a `TVFRelation::Column` (`TVFSchemaColumn`) submessage: the
 /// column name and its type handle.
@@ -1744,8 +1752,8 @@ impl TvfDef {
 
     /// Sets the name and default of each argument, one entry per argument in
     /// order. A length other than the argument count is rejected when the catalog
-    /// is registered. A relation argument cannot have a default, and only
-    /// [`TvfArgument::AnyRelation`] can be named.
+    /// is registered. A relation argument cannot have a default. A
+    /// [`TvfArgument::Relation`] can be named only when it is required.
     #[must_use]
     pub fn with_argument_options(
         mut self,
@@ -2136,14 +2144,14 @@ fn validate_tvf_argument(
     let why = match argument {
         TvfArgument::Scalar(_) => return Ok(()),
         _ if cardinality == ArgumentCardinality::Repeated => {
-            "is a repeated relation, which aborts the engine"
+            "is a repeated relation, which upstream googlesql does not support \
+             (its TVF constructor aborts the engine)"
         }
         _ if options.default.is_some() => "is a relation and cannot have a default value",
         TvfArgument::Relation(_) if cardinality == ArgumentCardinality::Optional => {
-            "is a relation with a schema and cannot be optional"
-        }
-        TvfArgument::Relation(_) if options.name.is_some() => {
-            "is a relation with a schema and cannot be named"
+            "is a relation with a schema and cannot be optional yet: the bundled \
+             googlesql-wasm drops the cardinality of such an argument \
+             (https://github.com/hirosassa/googlesql-rs/issues/247)"
         }
         TvfArgument::AnyRelation | TvfArgument::Relation(_) => return Ok(()),
     };
@@ -2169,6 +2177,7 @@ fn argument_options_proto(
     argument: &ArgumentType,
     cardinality: ArgumentCardinality,
     argument_options: &ArgumentOptions,
+    relation_schema: Option<&[ColumnDef]>,
 ) -> Result<Vec<u8>, Error> {
     let mut options = Vec::new();
     pb::append_int32(
@@ -2176,6 +2185,18 @@ fn argument_options_proto(
         FIELD_ARGUMENT_OPTIONS_PROTO_CARDINALITY,
         cardinality.proto_value(),
     );
+    if let Some(columns) = relation_schema {
+        pb::append_bool(
+            &mut options,
+            FIELD_ARGUMENT_OPTIONS_PROTO_EXTRA_RELATION_COLUMNS_ALLOWED,
+            false,
+        );
+        pb::append_submessage(
+            &mut options,
+            FIELD_ARGUMENT_OPTIONS_PROTO_RELATION_INPUT_SCHEMA,
+            &tvf_relation_proto(columns)?,
+        );
+    }
     if let Some(name) = &argument_options.name {
         pb::append_string(
             &mut options,
@@ -2205,6 +2226,30 @@ fn argument_options_proto(
     Ok(options)
 }
 
+/// Serializes the `TVFRelationProto` of a relation input schema.
+fn tvf_relation_proto(columns: &[ColumnDef]) -> Result<Vec<u8>, Error> {
+    let mut relation = Vec::new();
+    for column in columns {
+        let mut column_proto = Vec::new();
+        pb::append_string(
+            &mut column_proto,
+            FIELD_TVF_RELATION_COLUMN_PROTO_NAME,
+            &column.name,
+        );
+        pb::append_submessage(
+            &mut column_proto,
+            FIELD_TVF_RELATION_COLUMN_PROTO_TYPE,
+            &column.ty.type_proto()?,
+        );
+        pb::append_submessage(
+            &mut relation,
+            FIELD_TVF_RELATION_PROTO_COLUMN,
+            &column_proto,
+        );
+    }
+    Ok(relation)
+}
+
 /// Serializes a `FunctionProto` for a scalar function whose single argument is
 /// `argument` with `cardinality` (and which returns `INT64`), the carrier that
 /// `build_cardinality_argument_type` deserializes to obtain that argument.
@@ -2212,8 +2257,9 @@ fn carrier_function_proto(
     argument: &ArgumentType,
     cardinality: ArgumentCardinality,
     argument_options: &ArgumentOptions,
+    relation_schema: Option<&[ColumnDef]>,
 ) -> Result<Vec<u8>, Error> {
-    let options = argument_options_proto(argument, cardinality, argument_options)?;
+    let options = argument_options_proto(argument, cardinality, argument_options, relation_schema)?;
     let mut argument_proto = Vec::new();
     match argument {
         ArgumentType::Fixed(ty) => {
@@ -3946,6 +3992,7 @@ impl Module {
                     argument,
                     cardinality,
                     options,
+                    None,
                     handles,
                 )?);
             }
@@ -4054,9 +4101,11 @@ impl Module {
         argument: &ArgumentType,
         cardinality: ArgumentCardinality,
         argument_options: &ArgumentOptions,
+        relation_schema: Option<&[ColumnDef]>,
         handles: &mut Vec<Handle>,
     ) -> Result<u64, Error> {
-        let function_proto = carrier_function_proto(argument, cardinality, argument_options)?;
+        let function_proto =
+            carrier_function_proto(argument, cardinality, argument_options, relation_schema)?;
 
         let (proto, function) = self.deserialize_function(&function_proto, type_factory)?;
         let mut req = pb::handle_arg(function.ptr());
@@ -5072,16 +5121,28 @@ impl Module {
                     &ArgumentType::Fixed(ty.clone()),
                     cardinality,
                     options,
+                    None,
                     handles,
                 )?,
                 TvfArgument::AnyRelation if plain => {
                     keep_alive(handles, self.new_any_relation_argument_type()?)
                 }
                 TvfArgument::AnyRelation => {
-                    let argument_arg = self.build_any_relation_with_options(
+                    let argument_arg = self.build_relation_with_options(
                         type_factory,
                         cardinality,
                         options,
+                        None,
+                        handles,
+                    )?;
+                    keep_alive(handles, argument_arg)
+                }
+                TvfArgument::Relation(columns) if !plain => {
+                    let argument_arg = self.build_relation_with_options(
+                        type_factory,
+                        cardinality,
+                        options,
+                        Some(columns),
                         handles,
                     )?;
                     keep_alive(handles, argument_arg)
@@ -5111,15 +5172,18 @@ impl Module {
         Ok(())
     }
 
-    /// Builds an optional and/or named `AnyRelation` argument. A relation
-    /// argument cannot go through `Function::Deserialize` (it traps), so the
-    /// cardinality and name are carried by a scalar placeholder argument, whose
-    /// options are then transplanted onto a relation-kind argument.
-    fn build_any_relation_with_options(
+    /// Builds an optional and/or named relation argument: `AnyRelation`, or a
+    /// relation with `relation_schema` (required and named only; see
+    /// [`validate_tvf_argument`]). A relation argument cannot go through
+    /// `Function::Deserialize` (it traps), so the cardinality, name and schema are
+    /// carried by a scalar placeholder argument, whose options are then
+    /// transplanted onto a relation-kind argument.
+    fn build_relation_with_options(
         &mut self,
         type_factory: u64,
         cardinality: ArgumentCardinality,
         options: &ArgumentOptions,
+        relation_schema: Option<&[ColumnDef]>,
         handles: &mut Vec<Handle>,
     ) -> Result<Handle, Error> {
         let placeholder = self.build_cardinality_argument_type(
@@ -5127,6 +5191,7 @@ impl Module {
             &ArgumentType::Fixed(ColumnType::Int64),
             cardinality,
             options,
+            relation_schema,
             handles,
         )?;
         let resp = self.invoke(
