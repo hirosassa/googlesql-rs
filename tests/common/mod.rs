@@ -1282,6 +1282,10 @@ pub fn assert_error_locations(new: fn() -> Result<Module, Error>) {
     }
 }
 
+fn has_tvf_scan(node: &googlesql::ResolvedNode) -> bool {
+    node.kind() == "ResolvedTVFScan" || node.children().iter().any(has_tvf_scan)
+}
+
 /// A `Relation(schema)` TVF argument can be required and named (#261): the name
 /// resolves, the schema is still enforced, and the resolved tree is produced. A
 /// relation with a schema cannot be optional (the bundled wasm drops the
@@ -1328,9 +1332,6 @@ pub fn assert_named_relation_schema_tvf(new: fn() -> Result<Module, Error>) {
         .resolved_tree_in("SELECT * FROM f(r => (SELECT 1 AS a))", &catalog)
         .expect("resolved tree")
         .expect("a resolved tree");
-    fn has_tvf_scan(node: &googlesql::ResolvedNode) -> bool {
-        node.kind() == "ResolvedTVFScan" || node.children().iter().any(has_tvf_scan)
-    }
     assert!(has_tvf_scan(&tree), "a TVF scan is expected in {tree:?}");
     // The schema is still enforced through the name.
     let wrong = module.analyze_statement_in("SELECT * FROM f(r => (SELECT 'x' AS a))", &catalog);
