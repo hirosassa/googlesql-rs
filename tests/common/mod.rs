@@ -1281,3 +1281,113 @@ pub fn assert_error_locations(new: fn() -> Result<Module, Error>) {
         assert!(err.location().is_some(), "{api} lost its location: {err}");
     }
 }
+
+fn has_tvf_scan(node: &googlesql::ResolvedNode) -> bool {
+    node.kind() == "ResolvedTVFScan" || node.children().iter().any(has_tvf_scan)
+}
+
+/// A `Relation(schema)` TVF argument can be required and named (#261): the name
+/// resolves, the schema is still enforced, and the resolved tree is produced. A
+/// relation with a schema cannot be optional (the bundled wasm drops the
+/// cardinality, #247) and no relation can be repeated (an upstream `CHECK`); both
+/// are an `Error::Protocol` naming the cause, and leave the module usable.
+pub fn assert_named_relation_schema_tvf(new: fn() -> Result<Module, Error>) {
+    use googlesql::{ArgumentCardinality, ArgumentOptions, TvfArgument};
+
+    let mut module = new().expect("construct the module");
+    let schema = || {
+        vec![ColumnDef {
+            name: "a".to_owned(),
+            ty: ColumnType::Int64,
+        }]
+    };
+    let catalog_with = |tvf: TvfDef| Catalog {
+        tables: vec![TableDef {
+            name: "t".to_owned(),
+            columns: schema(),
+        }],
+        table_functions: vec![tvf],
+        ..Catalog::default()
+    };
+    let named_r = ArgumentOptions {
+        name: Some("r".to_owned()),
+        ..ArgumentOptions::default()
+    };
+
+    let catalog = catalog_with(
+        TvfDef::new("f", [column("a")])
+            .with_arguments([TvfArgument::Relation(schema())])
+            .with_argument_options([named_r.clone()]),
+    );
+    for sql in [
+        "SELECT * FROM f(r => (SELECT 1 AS a))",
+        "SELECT * FROM f((SELECT 1 AS a))",
+        "SELECT * FROM f(TABLE t)",
+    ] {
+        module
+            .analyze_statement_in(sql, &catalog)
+            .unwrap_or_else(|e| panic!("{sql} must resolve: {e:?}"));
+    }
+    let tree = module
+        .resolved_tree_in("SELECT * FROM f(r => (SELECT 1 AS a))", &catalog)
+        .expect("resolved tree")
+        .expect("a resolved tree");
+    assert!(has_tvf_scan(&tree), "a TVF scan is expected in {tree:?}");
+    // The schema is still enforced through the name.
+    let wrong = module.analyze_statement_in("SELECT * FROM f(r => (SELECT 'x' AS a))", &catalog);
+    assert!(
+        matches!(wrong, Err(Error::GoogleSql(_))),
+        "a wrong-typed input must be rejected: {wrong:?}"
+    );
+    let unknown =
+        module.analyze_statement_in("SELECT * FROM f(other => (SELECT 1 AS a))", &catalog);
+    assert!(
+        matches!(unknown, Err(Error::GoogleSql(_))),
+        "an unknown name must be rejected: {unknown:?}"
+    );
+
+    let rejected = [
+        (
+            ArgumentCardinality::Optional,
+            ArgumentOptions::default(),
+            "cannot be optional",
+            "issues/247",
+        ),
+        (
+            ArgumentCardinality::Optional,
+            named_r.clone(),
+            "cannot be optional",
+            "issues/247",
+        ),
+        (
+            ArgumentCardinality::Repeated,
+            ArgumentOptions::default(),
+            "repeated relation",
+            "upstream",
+        ),
+        (
+            ArgumentCardinality::Repeated,
+            named_r,
+            "repeated relation",
+            "upstream",
+        ),
+    ];
+    for (cardinality, options, what, why) in rejected {
+        let catalog = catalog_with(
+            TvfDef::new("f", [column("a")])
+                .with_arguments([TvfArgument::Relation(schema())])
+                .with_cardinalities([cardinality])
+                .with_argument_options([options]),
+        );
+        match module.analyze_statement_in("SELECT * FROM f(TABLE t)", &catalog) {
+            Err(Error::Protocol(message)) => assert!(
+                message.contains(what) && message.contains(why),
+                "the {cardinality:?} rejection must explain its cause ({what}, {why}): {message}"
+            ),
+            other => panic!("{cardinality:?} must be an Error::Protocol, got {other:?}"),
+        }
+    }
+    module
+        .analyze_statement("SELECT 1")
+        .expect("the module is still usable after the rejections");
+}

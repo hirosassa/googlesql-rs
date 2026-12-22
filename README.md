@@ -431,18 +431,24 @@ goccy/googlesql-wasm exposes, so they are not part of the API:
   defaults are not exposed. A default on a template argument fixes the type it
   takes when omitted, so it is derived from the value. A `BIGNUMERIC` default
   resolves, but `LiteralValue` has no `BIGNUMERIC` variant to read it back.
-- TVF relation arguments cannot be repeated, and `TvfArgument::Relation(schema)`
-  cannot be optional or named. A repeated relation argument aborts the guest in the
-  `FixedOutputSchemaTVF` constructor (a trap that poisons the module), a relation
-  argument with a required schema loses its cardinality when deserialized, and the only
-  setter that could add the schema afterwards
-  (`FunctionArgumentTypeOptions::SetRelationInputSchema`) also aborts the guest. The
-  crate therefore rejects `Repeated` on any relation argument, `Optional` and a name on
-  `Relation(schema)`, and a default on any relation argument with `Error::Protocol`
-  when the catalog is registered. `AnyRelation` can be optional and named, and scalar
-  TVF arguments support optional, repeated, names and defaults. Unblocking
-  `Relation(schema)` needs a fix in the googlesql-wasm layer
-  ([#247](https://github.com/hirosassa/googlesql-rs/issues/247)).
+- TVF relation arguments have three separate limits:
+  - **Repeated** relation arguments (`AnyRelation` or `Relation(schema)`) are
+    permanently unsupported. Upstream googlesql `CHECK`-fails in the
+    `FixedOutputSchemaTVF` constructor (`IsValidForTableValuedFunction`), a trap that
+    poisons the module, so the crate rejects them with `Error::Protocol`.
+  - **Optional** `TvfArgument::Relation(schema)` is waiting on a googlesql-wasm update.
+    The bundled wasm pins an old upstream googlesql whose
+    `FunctionArgumentTypeOptions::Deserialize` overwrites the cardinality when a
+    relation schema is present (fixed upstream since); the crate rejects it with
+    `Error::Protocol` until the wasm is rebuilt from a newer pin
+    ([#247](https://github.com/hirosassa/googlesql-rs/issues/247)). The only setter that
+    could add the schema afterwards (`FunctionArgumentTypeOptions::SetRelationInputSchema`)
+    aborts the guest in the wasmify bridge, so there is no crate-side workaround.
+  - A **required, named** `Relation(schema)` works (the schema is still enforced).
+
+  A default on any relation argument is rejected with `Error::Protocol` too.
+  `AnyRelation` can be optional and named, and scalar TVF arguments support optional,
+  repeated, names and defaults.
 - Procedure arguments take a `SignatureDef` (`ProcedureDef::with_signature`): types,
   optional / repeated cardinality and templates are enforced, and the return type is
   ignored. `CALL` resolves arguments positionally: the engine ignores argument names

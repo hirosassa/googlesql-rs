@@ -174,3 +174,10 @@ fn function_signature_options_change_analysis() {
 fn native_ffi_error_locations_are_structured() {
     common::assert_error_locations(Module::new_native_ffi);
 }
+
+/// A required `Relation(schema)` TVF argument can be named; optional and repeated are
+/// rejected with the cause.
+#[test]
+fn named_relation_schema_tvf_argument() {
+    common::assert_named_relation_schema_tvf(Module::new_native_ffi);
+}
