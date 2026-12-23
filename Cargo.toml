@@ -31,6 +31,10 @@ exclude = [".github/", ".workspace_cache/", "codecov.yml", "fuzz/"]
 # Cargo dependency of this crate — it is built separately and linked — so exclude
 # it too, keeping parent `--workspace`/`fmt --all` out of it.
 exclude = ["native/guest", "native/guest-ffi"]
+# resolver 2/3 resolve build-dependency and normal-dependency features separately,
+# which compiles the same crates twice (27 duplicate groups, ~50s extra for the
+# wasmtime tree). resolver 1 unifies them so each crate is built once.
+resolver = "1"
 
 # docs.rs builds offline, but the default feature is now `native-ffi`, which
 # links a prebuilt cdylib fetched from a GitHub Release — a network operation
@@ -49,8 +53,11 @@ features = ["wasmtime", "native-ffi"]
 # published default is `native-ffi` (a prebuilt cdylib), so a plain `cargo add`
 # no longer pulls the heavy wasmtime/cranelift tree; opt into `wasmtime` to use
 # the JIT/interpreter engine (or to run the differential tests against it).
-wasmtime = { version = "51", optional = true }
-wasmtime-wasi = { version = "51", optional = true }
+# Trimmed feature set: the default features pull in profiling, component-model,
+# gc, etc. that this crate never uses. MUST stay identical to the build-dependency
+# `wasmtime` below (see the note there).
+wasmtime = { version = "51", optional = true, default-features = false, features = ["runtime", "cranelift", "std", "parallel-compilation"] }
+wasmtime-wasi = { version = "51", optional = true, default-features = false, features = ["p1"] }
 thiserror = "2"
 # The `native` backend: googlesql.wasm transpiled to standalone Rust by wasm2rs
 # and linked directly (no wasm runtime). The generated crate is huge (~122MB /
@@ -119,13 +126,13 @@ native-ffi = []
 sha2 = "0.11"
 # Used to precompile googlesql.wasm into a `.cwasm` at build time so the runtime
 # deserializes native code instead of JIT-compiling on first use. Kept at the
-# same version and default features as the runtime `wasmtime` dependency: the
-# `.cwasm` compatibility check hashes the enabled wasm proposals, so a feature
-# mismatch would make every runtime `deserialize` fail and fall back to JIT.
+# same version and features as the runtime `wasmtime` dependency: the `.cwasm`
+# compatibility check hashes the enabled wasm proposals, so a feature mismatch
+# would make every runtime `deserialize` fail and silently fall back to JIT.
 # Optional and gated by the `wasmtime` feature (via `dep:wasmtime`), so the
 # default `native-ffi`-only build never compiles the wasmtime tree at build time
 # either; build.rs only touches it under `#[cfg(feature = "wasmtime")]`.
-wasmtime = { version = "51", optional = true }
+wasmtime = { version = "51", optional = true, default-features = false, features = ["runtime", "cranelift", "std", "parallel-compilation"] }
 # Decompresses the prebuilt `guest-ffi` cdylib downloaded from a Release under the
 # `native-ffi` feature (assets are shipped zstd-compressed, ~20MB vs ~56MB raw).
 zstd = "0.14"
