@@ -19,10 +19,10 @@ use sha2::{Digest, Sha256};
 /// Version and integrity metadata for the bundled googlesql.wasm (goccy/googlesql-wasm).
 /// Only referenced by the wasmtime backend's build steps.
 #[cfg(feature = "wasmtime")]
-const WASM_SHA256: &str = "0751f79c143bde851b8c8f4963dbd55d30aa626f63ef4ba3669656241ef57a05";
+const WASM_SHA256: &str = "f2a0035e6937f7553ebc5924827272b54eb054d923f75ffb6099965ba9ac307c";
 #[cfg(feature = "wasmtime")]
 const WASM_URL: &str =
-    "https://github.com/goccy/googlesql-wasm/releases/download/v0.4.0/googlesql.wasm";
+    "https://github.com/goccy/googlesql-wasm/releases/download/v0.5.0/googlesql.wasm";
 
 /// The Release tag whose prebuilt `guest-ffi` cdylib assets this build expects.
 /// Bumped whenever the cdylib is regenerated (new googlesql.wasm or a change to
