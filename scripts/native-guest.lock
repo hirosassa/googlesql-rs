@@ -9,7 +9,7 @@
 # regenerating from the same inputs yields the same digest.
 #
 # Generated from:
-#   googlesql.wasm  v0.4.0  (the SHA-pinned module resolved by build.rs)
+#   googlesql.wasm  v0.5.0  (the SHA-pinned module resolved by build.rs)
 #   wasm2rs         v0.7.0 (faa86b90749b3fb9a664ecf79cd371d51e7310a0)
 #   call depth limit 1800 (wasm2rs --call-depth-limit; see CALL_DEPTH_LIMIT below)
 #
@@ -20,10 +20,10 @@
 #
 # When any input moves, regenerate, update CONTENT_SHA256 (and RELEASE_TAG /
 # TARBALL_URL), and republish with .github/workflows/release-native-guest.yaml.
-WASM_VERSION=v0.4.0
+WASM_VERSION=v0.5.0
 WASM2RS_REF=faa86b90749b3fb9a664ecf79cd371d51e7310a0
 CALL_DEPTH_LIMIT=1800
-CONTENT_SHA256=2b869a612916aa6e14bf83d7a59dc40aa56289490e311813cec8e6bdeac00c1d
-RELEASE_TAG=native-guest-v0.4.0-faa86b9-d1800
+CONTENT_SHA256=cea6f90406000ac922a92e6b51995b581d70b19b37312a33be08a30ca763b3ed
+RELEASE_TAG=native-guest-v0.5.0-faa86b9-d1800
 TARBALL_NAME=native-guest.tar.gz
-TARBALL_URL=https://github.com/hirosassa/googlesql-rs/releases/download/native-guest-v0.4.0-faa86b9-d1800/native-guest.tar.gz
+TARBALL_URL=https://github.com/hirosassa/googlesql-rs/releases/download/native-guest-v0.5.0-faa86b9-d1800/native-guest.tar.gz
