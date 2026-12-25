@@ -50,6 +50,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
       .with_arguments([TvfArgument::Scalar(ColumnType::Int64)])
   ```
 
+### Known limitations
+
+- `format_sql` is not idempotent for nested prefix `**` operators (e.g. `SELECT ** ** a`
+  formats to `** (** (a))`, then to `** ** (a)`). `**` is new in googlesql.wasm v0.5.0
+  (a syntax error in v0.4.0) and the formatter output is upstream's; the output still
+  re-parses. The `format_idempotent` fuzz target skips the idempotence assertion for
+  inputs containing `**` (#265).
+
 ### Tests
 
 - The formatter property test now generates right-nested `JOIN ... ON ... ON` (also with
