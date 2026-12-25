@@ -3,8 +3,8 @@
 > The sections *Conclusion* through *Differential results* record the original
 > spike; the numbers in them are as measured then. The pins and procedures in
 > *Reproduction*, *Using the prebuilt guest*, *Prebuilt native-ffi* and the
-> call-depth section are kept current (guest `v0.4.0`, wasm2rs `v0.7.0`,
-> `native-ffi-v0.1.3`).
+> call-depth section are kept current; the pinned versions live in
+> `scripts/native-guest.lock` (guest wasm, wasm2rs) and `build.rs` (`native-ffi` tag), not here.
 
 Target: replace the wasmtime engine with **googlesql.wasm transpiled to standalone
 Rust** by [`wasm2rs`](https://github.com/hirosassa/wasm2rs), linked directly with no
@@ -51,7 +51,7 @@ differential tests demand byte-for-byte agreement.
 ## Reproduction
 
 Prerequisites: a `wasm2rs` checkout (default `../wasm2rs`; `WASM2RS_DIR` overrides), `wasm-tools`
-on `PATH`, and the SHA-pinned v0.4.0 `googlesql.wasm`, by default at `spike/googlesql.wasm`
+on `PATH`, and the SHA-pinned `googlesql.wasm` (`build.rs`), by default at `spike/googlesql.wasm`
 (not committed; `GOOGLESQL_WASM` points elsewhere). It must match the SHA in `build.rs` so
 native and wasmtime compare the same module.
 
@@ -97,19 +97,25 @@ cargo build --release --features native
 ```
 
 `scripts/native-guest.lock` pins the inputs the tree is generated from — the
-SHA-pinned `googlesql.wasm` (`v0.4.0`, via `build.rs`), a `wasm2rs` commit (`v0.7.0`,
-`faa86b9`) and the guest call-depth limit (1800; see
-[below](#deeply-nested-sql-the-guest-call-depth-limit)) — together
+SHA-pinned `googlesql.wasm` (`WASM_VERSION`, resolved via `build.rs`), a `wasm2rs` commit
+(`WASM2RS_REF`, the single place it is recorded) and the guest call-depth limit
+(`CALL_DEPTH_LIMIT`; see [below](#deeply-nested-sql-the-guest-call-depth-limit)) — together
 with `CONTENT_SHA256`, the canonical hash of the generated files
 (`scripts/native-guest-digest.sh`). wasm2rs output is deterministic, so that digest is
 reproducible from the pins; the fetch script verifies the extracted tree against it, so
 integrity rests on file **content**, not the tar/gzip framing. `GUEST_TARBALL=/path.tar.gz`
 uses a local tarball instead of downloading (offline / CI). The current release is
-`native-guest-v0.4.0-faa86b9-d1800` (the `RELEASE_TAG` in the lock; the tag encodes the three
-pins). The release workflow
+the lock's `RELEASE_TAG` (`native-guest-<wasm>-<wasm2rs ref7>-d<depth>`; the tag encodes the
+three pins). The release workflow
 (`.github/workflows/release-native-guest.yaml`, manual) regenerates from the pins, asserts
 the digest, and publishes the tarball; the `prebuilt` job in `native.yaml` exercises the
 pack → fetch → verify roundtrip on every native-touching PR.
+
+Moving a pin: `.github/workflows/wasm-update.yaml` (googlesql.wasm) and
+`wasm2rs-update.yaml` (wasm2rs) open the PR, rewriting `build.rs` / the lock via
+`scripts/update-wasm.sh` and `scripts/update-native-guest-lock.sh`. Publishing the Release assets
+(`release-native-guest`, `native-ffi-release`) and remapping the `SVC_*`/`MID_*` ids stay manual;
+`scripts/check-wasm-abi.py` (CI: `abi-check.yaml`) lists the ids the pinned wasm no longer exports.
 
 What this does **not** remove is the one-time optimized compile: the `guest` crate builds at
 `opt-level = 3` for real native performance (its `[profile.release]`), which takes tens of

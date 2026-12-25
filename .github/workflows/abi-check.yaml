@@ -1,0 +1,53 @@
+name: abi-check
+
+# Fails when a (SVC_*, MID_*) pair the Rust code calls has no matching
+# `w_<svc>_<mid>` export in the pinned googlesql.wasm. Independent of the cargo
+# features: the default `native-ffi` build does not exercise a freshly pinned
+# wasm until its cdylib is republished, so a wasm bump can look green without it.
+# Runs on any change to the pin (build.rs) or to the call sites (src/).
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'build.rs'
+      - 'src/**'
+      - 'scripts/check-wasm-abi.py'
+      - 'scripts/test_check_wasm_abi.py'
+      - 'scripts/set-native-guest-lock.sh'
+      - 'scripts/test-set-native-guest-lock.sh'
+      - 'scripts/native-guest.lock'
+      - '.github/workflows/abi-check.yaml'
+
+permissions:
+  contents: read
+
+jobs:
+  abi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install wasm-tools
+        uses: taiki-e/install-action@v2.91.1
+        with:
+          tool: wasm-tools
+
+      - name: Unit-test the checker and the lock tool
+        run: |
+          python3 -m unittest discover scripts
+          scripts/test-set-native-guest-lock.sh
+
+      - name: Fetch the pinned googlesql.wasm
+        run: |
+          set -euo pipefail
+          url=$(grep -oP 'https://github\.com/goccy/[^"]+\.wasm' build.rs)
+          sha=$(grep -oP 'WASM_SHA256: &str = "\K[0-9a-f]+' build.rs)
+          curl -fsSL --retry 3 "$url" -o /tmp/googlesql.wasm
+          echo "${sha}  /tmp/googlesql.wasm" | sha256sum -c -
+
+      - name: Check SVC_*/MID_* constants against the wasm exports
+        run: python3 scripts/check-wasm-abi.py --wasm /tmp/googlesql.wasm

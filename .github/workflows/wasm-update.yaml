@@ -1,20 +1,32 @@
 name: wasm-update
 
 # Watches goccy/googlesql-wasm for new releases and, when one appears, opens a
-# PR that bumps the pinned version, URL and SHA256 in build.rs via
-# scripts/update-wasm.sh. Dependabot cannot track this pin because the wasm is
-# fetched from a GitHub Release URL rather than declared as a package.
+# DRAFT PR that bumps the pin via scripts/update-wasm.sh: version, URL and SHA256
+# in build.rs, plus the native guest lock (WASM_VERSION, regenerated
+# CONTENT_SHA256 / RELEASE_TAG / TARBALL_URL). Dependabot cannot track these pins
+# because the wasm is fetched from a GitHub Release URL rather than declared as
+# a package.
+#
+# What it deliberately does NOT do (the PR body carries a checklist for them):
+#   - remap the SVC_*/MID_* ABI ids in src/ (scripts/check-wasm-abi.py reports
+#     what drifted; hence the draft PR),
+#   - publish the native guest / native-ffi Release assets (external publish).
 #
 # NOTE: PRs opened with the default GITHUB_TOKEN do not trigger the `test`
 # workflow (GitHub suppresses workflow events on token-authored commits to avoid
-# loops). Close/reopen the PR, push an empty commit, or use a PAT stored in a
-# secret if you want CI (including the build.rs SHA256 verification) to run
-# automatically on it.
+# loops). Close/reopen the PR, push an empty commit, or use a PAT / GitHub App
+# token stored in a secret if you want CI (including the build.rs SHA256
+# verification) to run automatically on it. No such secret is created here.
 
 on:
   schedule:
     - cron: '0 6 * * 1' # every Monday 06:00 UTC
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Do everything except push the branch and open the PR (prints the PR body)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -44,35 +56,108 @@ jobs:
           fi
           echo "update=$update" >> "$GITHUB_OUTPUT"
 
-      - name: Open update PR
+      - name: Skip if a PR for this version is already open
+        id: existing
         if: steps.versions.outputs.update == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           LATEST: ${{ steps.versions.outputs.latest }}
-          CURRENT: ${{ steps.versions.outputs.current }}
         run: |
+          open=$(gh pr list --head "chore/wasm-${LATEST}" --state open --json number -q '.[].number')
+          if [ -n "$open" ]; then echo "PR #$open already open; nothing to do."; fi
+          echo "proceed=$([ -z "$open" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      # The guest is regenerated from the lock's pinned wasm2rs, so the lock's
+      # CONTENT_SHA256 matches what release-native-guest will later reproduce.
+      - name: Read the wasm2rs pin from the lock
+        id: pins
+        if: steps.existing.outputs.proceed == 'true'
+        run: |
+          set -euo pipefail
+          # shellcheck source=/dev/null
+          source scripts/native-guest.lock
+          echo "wasm2rs_ref=$WASM2RS_REF" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout wasm2rs (pinned ref)
+        if: steps.existing.outputs.proceed == 'true'
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: hirosassa/wasm2rs
+          ref: ${{ steps.pins.outputs.wasm2rs_ref }}
+          path: wasm2rs
+
+      - name: Install Rust
+        if: steps.existing.outputs.proceed == 'true'
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Install wasm-tools
+        if: steps.existing.outputs.proceed == 'true'
+        uses: taiki-e/install-action@v2.91.1
+        with:
+          tool: wasm-tools
+
+      - name: Update pins and regenerate the native guest lock
+        if: steps.existing.outputs.proceed == 'true'
+        env:
+          LATEST: ${{ steps.versions.outputs.latest }}
+          WASM2RS_DIR: ${{ github.workspace }}/wasm2rs
+        run: ./scripts/update-wasm.sh "$LATEST"
+
+      - name: Check the host ABI against the new wasm
+        if: steps.existing.outputs.proceed == 'true'
+        run: |
+          set -euo pipefail
+          url=$(grep -oP 'https://github\.com/goccy/[^"]+\.wasm' build.rs)
+          curl -fsSL --retry 3 "$url" -o /tmp/googlesql.wasm
+          # Exit 1 (missing exports) is expected information here, not a failure.
+          python3 scripts/check-wasm-abi.py --wasm /tmp/googlesql.wasm >abi.txt || [ $? -eq 1 ]
+          cat abi.txt
+
+      - name: Open update PR
+        if: steps.existing.outputs.proceed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LATEST: ${{ steps.versions.outputs.latest }}
+          CURRENT: ${{ steps.versions.outputs.current }}
+          DRY_RUN: ${{ github.event.inputs.dry_run }}
+        run: |
+          set -euo pipefail
           branch="chore/wasm-${LATEST}"
 
-          if [ -n "$(gh pr list --head "$branch" --state open --json number -q '.[].number')" ]; then
-            echo "PR for $branch already open; nothing to do."
+          if git diff --quiet -- build.rs scripts/native-guest.lock; then
+            echo "build.rs and the lock are unchanged; nothing to do."
             exit 0
           fi
 
-          ./scripts/update-wasm.sh "$LATEST"
-          if git diff --quiet -- build.rs; then
-            echo "build.rs unchanged; nothing to do."
+          # Fill the template; the ABI report goes in a code block.
+          {
+            echo '```text'
+            cat abi.txt
+            echo '```'
+          } >abi-block.md
+          awk 'FNR == NR { block = block $0 "\n"; next } /@ABI@/ { printf "%s", block; next } { print }' \
+            abi-block.md .github/pr-templates/wasm-bump.md |
+            sed -e "s/@CURRENT@/${CURRENT}/g" -e "s/@LATEST@/${LATEST}/g" >pr-body.md
+
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "dry run: would push ${branch} and open a draft PR with this body:"
+            git diff --stat -- build.rs scripts/native-guest.lock
+            cat pr-body.md
             exit 0
           fi
 
           git config user.name  'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git switch -c "$branch"
-          git add build.rs
+          git add build.rs scripts/native-guest.lock
           git commit -m "chore: bump googlesql.wasm ${CURRENT} -> ${LATEST}"
           git push -u origin "$branch"
 
           gh pr create \
+            --draft \
             --base main \
             --head "$branch" \
             --title "chore: bump googlesql.wasm ${CURRENT} -> ${LATEST}" \
-            --body "Automated bump of the bundled googlesql.wasm from \`${CURRENT}\` to \`${LATEST}\` (goccy/googlesql-wasm). Version, URL and SHA256 in \`build.rs\` were updated by \`scripts/update-wasm.sh\`."
+            --body-file pr-body.md
