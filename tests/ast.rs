@@ -188,8 +188,8 @@ fn root_binary_operator(module: &mut Module, expr: &str) -> googlesql::BinaryOpe
 #[test]
 fn every_binary_operator_token_maps_to_its_variant() {
     use googlesql::BinaryOp::{
-        BitwiseAnd, BitwiseOr, BitwiseXor, Concat, Divide, Eq, Ge, Gt, Is, Le, Like, Lt, Minus,
-        Multiply, Ne, Ne2, Plus,
+        BitwiseAnd, BitwiseOr, BitwiseXor, Divide, Eq, Ge, Gt, Is, Le, Like, Lt, Minus, Multiply,
+        Ne, Ne2, Plus,
     };
     let cases = [
         ("a LIKE b", Like, false),
@@ -207,7 +207,6 @@ fn every_binary_operator_token_maps_to_its_variant() {
         ("a - b", Minus, false),
         ("a * b", Multiply, false),
         ("a / b", Divide, false),
-        ("a || b", Concat, false),
     ];
     let mut module = Module::new().unwrap();
     for (expr, op, negated) in cases {
@@ -215,6 +214,12 @@ fn every_binary_operator_token_maps_to_its_variant() {
         assert_eq!(got.operator(), op, "{expr}");
         assert_eq!(got.is_negated(), negated, "{expr}");
     }
+
+    // googlesql.wasm v0.5.0 parses `||` into its own `ASTConcatExpr` node (n-ary,
+    // no operator token), so it no longer reaches the binary-operator table.
+    let parsed = module.parse_expression("a || b").unwrap();
+    assert_eq!(parsed.root().kind(), "ASTConcatExpr");
+    assert_eq!(parsed.root().binary_operator(), None);
 
     // `IS [NOT] <literal>` is parsed as a binary IS; only NOT sets the flag.
     let got = root_binary_operator(&mut module, "a IS NOT TRUE");

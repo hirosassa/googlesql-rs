@@ -757,9 +757,9 @@ mod tests {
     /// exercise the cache without any request marshaling.
     #[test]
     fn call_rpc_caches_typed_export_per_svc_mid() {
-        const SVC_PARSER_OPTIONS: i32 = 700;
+        const SVC_PARSER_OPTIONS: i32 = 765;
         const MID_NEW_PARSER_OPTIONS: i32 = 0;
-        const SVC_LANGUAGE_OPTIONS: i32 = 679;
+        const SVC_LANGUAGE_OPTIONS: i32 = 742;
         const MID_NEW_LANGUAGE_OPTIONS: i32 = 0;
 
         let mut inst = WasmtimeInstance::new().expect("instantiate instance");

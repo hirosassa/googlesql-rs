@@ -16,7 +16,7 @@ use crate::error::Error;
 use crate::pb;
 
 /// `LanguageOptions` service and method ids (see `googlesql_wazero.go` in the googlesql-wasm release).
-const SVC_LANGUAGE_OPTIONS: i32 = 679;
+const SVC_LANGUAGE_OPTIONS: i32 = 742;
 const MID_NEW_LANGUAGE_OPTIONS: i32 = 0;
 const MID_ENABLE_MAXIMUM_LANGUAGE_FEATURES: i32 = 7;
 const MID_SET_SUPPORTS_ALL_STATEMENT_KINDS: i32 = 20;
@@ -906,9 +906,9 @@ const fn unpack(packed: u64) -> (u32, u32) {
 mod tests {
     // A `ParserOptions` handle (NewParserOptions = svc700/mid0, freed by mid12)
     // is a convenient real handle to exercise the deferred-free machinery.
-    const SVC_PARSER_OPTIONS: i32 = 700;
+    const SVC_PARSER_OPTIONS: i32 = 765;
     const MID_NEW_PARSER_OPTIONS: i32 = 0;
-    const MID_FREE_PARSER_OPTIONS: i32 = 12;
+    const MID_FREE_PARSER_OPTIONS: i32 = 16;
 
     /// Allocation bookkeeping for [`FakeGuest`]: the next pointer to hand out and
     /// the set of pointers still considered live, plus a switch to fail `read`.
