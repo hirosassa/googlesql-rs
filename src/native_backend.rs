@@ -58,34 +58,30 @@ fn trap_cxx_throw() -> ! {
 }
 
 impl guest::Imports for HostImports {
-    fn import0(&mut self, _a0: i32) -> i32 {
+    fn import0(&mut self, _a0: i32, _a1: i32) -> i32 {
         0
     }
     fn import1(&mut self, _a0: i32) -> i32 {
         0
     }
+    fn import2(&mut self, _a0: i32) -> i32 {
+        0
+    }
     // `__cxa_throw`: terminate, mirroring the wasmtime stub that returns a trap.
-    fn import2(&mut self, _a0: i32, _a1: i32, _a2: i32) {
+    fn import3(&mut self, _a0: i32, _a1: i32, _a2: i32) {
         trap_cxx_throw();
     }
-    fn import3(&mut self, _a0: i32, _a1: i32, _a2: i32, _a3: i32, _a4: i32) {}
-
     // `wasmify::callback_invoke`: no callbacks are registered, so 0 = "no handler".
     fn import4(&mut self, _a0: i32, _a1: i32, _a2: i32, _a3: i32) -> i64 {
         0
     }
-
-    // All remaining imports return the zero value of their result type, matching
-    // the wasmtime `env` stubs (`__cxa_allocate_exception` included: 0).
     fn import5(&mut self, _a0: i32, _a1: i32, _a2: i32) -> i32 {
         0
     }
     fn import6(&mut self, _a0: i32) -> i32 {
         0
     }
-    fn import7(&mut self, _a0: i32, _a1: i32, _a2: i32) -> i32 {
-        0
-    }
+    fn import7(&mut self, _a0: i32, _a1: i32, _a2: i32, _a3: i32, _a4: i32) {}
     fn import8(&mut self) -> i32 {
         0
     }
@@ -98,24 +94,21 @@ impl guest::Imports for HostImports {
     fn import11(&mut self) -> i32 {
         0
     }
-    fn import12(&mut self, _a0: i32, _a1: i32, _a2: i32) -> i32 {
+    fn import12(&mut self, _a0: i32) -> i32 {
         0
     }
     fn import13(&mut self) -> i32 {
         0
     }
-    fn import14(&mut self, _a0: i32) -> i32 {
+    fn import14(&mut self, _a0: i32, _a1: i32) {}
+    fn import15(&mut self, _a0: i32, _a1: i32, _a2: i32) -> i32 {
         0
     }
-    fn import15(&mut self, _a0: i32, _a1: i32) {}
-    fn import16(&mut self, _a0: i32, _a1: i32, _a2: i32) -> i32 {
+    fn import16(&mut self, _a0: i32, _a1: i32, _a2: i32) {}
+    fn import17(&mut self, _a0: i32) -> i32 {
         0
     }
-    fn import17(&mut self, _a0: i32, _a1: i32, _a2: i32) {}
-    fn import18(&mut self, _a0: i32) -> i32 {
-        0
-    }
-    fn import19(
+    fn import18(
         &mut self,
         _a0: i32,
         _a1: i32,
@@ -129,38 +122,41 @@ impl guest::Imports for HostImports {
     ) -> i32 {
         0
     }
-    fn import20(&mut self, _a0: i32, _a1: i32) {}
-    fn import21(&mut self, _a0: i32) -> i32 {
+    fn import19(&mut self, _a0: i32, _a1: i32) {}
+    fn import20(&mut self, _a0: i32) -> i32 {
         0
     }
-    fn import22(&mut self, _a0: i32) {}
-    fn import23(&mut self, _a0: i32, _a1: i32, _a2: i32, _a3: i32, _a4: i32, _a5: i32) -> i32 {
+    fn import21(&mut self, _a0: i32) {}
+    fn import22(&mut self, _a0: i32, _a1: i32, _a2: i32, _a3: i32, _a4: i32, _a5: i32) -> i32 {
         0
     }
-    fn import24(&mut self, _a0: i32) {}
-    fn import25(&mut self, _a0: i32) -> i32 {
+    fn import23(&mut self, _a0: i32) {}
+    fn import24(&mut self) -> i32 {
         0
     }
-    fn import26(&mut self, _a0: i32) -> i32 {
+    fn import25(&mut self) -> i32 {
         0
     }
-    fn import27(&mut self, _a0: i32, _a1: i32) {}
-    fn import28(&mut self, _a0: i32, _a1: i32, _a2: i32, _a3: i32, _a4: i32) -> i32 {
+    fn import26(&mut self, _a0: i32, _a1: i32, _a2: i32) -> i32 {
         0
     }
-    fn import29(&mut self, _a0: i32) -> i32 {
+    fn import27(&mut self, _a0: i32) -> i32 {
         0
     }
-    fn import30(&mut self, _a0: i32, _a1: i32) -> i32 {
+    fn import28(&mut self, _a0: i32) -> i32 {
         0
     }
-    fn import31(&mut self, _a0: i32, _a1: i32) -> i32 {
+    fn import29(&mut self, _a0: i32, _a1: i32) {}
+    fn import30(&mut self, _a0: i32, _a1: i32, _a2: i32, _a3: i32, _a4: i32) -> i32 {
+        0
+    }
+    fn import31(&mut self, _a0: i32) -> i32 {
         0
     }
     fn import32(&mut self, _a0: i32) -> i32 {
         0
     }
-    fn import33(&mut self, _a0: i32) -> i32 {
+    fn import33(&mut self, _a0: i32, _a1: i32) -> i32 {
         0
     }
     fn import34(&mut self, _a0: i32, _a1: i32) -> i32 {
@@ -172,26 +168,35 @@ impl guest::Imports for HostImports {
     fn import36(&mut self, _a0: i32) -> i32 {
         0
     }
-    fn import37(&mut self, _a0: i32) -> i32 {
+    fn import37(&mut self, _a0: i32, _a1: i32) -> i32 {
         0
     }
-    fn import38(&mut self, _a0: i32, _a1: i32, _a2: i32, _a3: i32) {}
-    fn import39(&mut self, _a0: i32, _a1: i32, _a2: i32, _a3: i32) -> i32 {
+    fn import38(&mut self, _a0: i32) -> i32 {
         0
     }
-    fn import40(&mut self, _a0: i32, _a1: i32, _a2: i32, _a3: i32, _a4: i32) -> i32 {
+    fn import39(&mut self, _a0: i32) -> i32 {
         0
     }
-    fn import41(&mut self, _a0: i32, _a1: i32, _a2: i32) -> i32 {
+    fn import40(&mut self, _a0: i32) -> i32 {
         0
     }
-    fn import42(&mut self, _a0: i32) -> i32 {
+    fn import41(&mut self, _a0: i32, _a1: i32, _a2: i32, _a3: i32) {}
+    fn import42(&mut self, _a0: i32, _a1: i32, _a2: i32, _a3: i32) -> i32 {
         0
     }
-    fn import43(&mut self, _a0: i32) -> i32 {
+    fn import43(&mut self, _a0: i32, _a1: i32, _a2: i32, _a3: i32, _a4: i32) -> i32 {
         0
     }
     fn import44(&mut self, _a0: i32, _a1: i32, _a2: i32) -> i32 {
+        0
+    }
+    fn import45(&mut self, _a0: i32) -> i32 {
+        0
+    }
+    fn import46(&mut self, _a0: i32) -> i32 {
+        0
+    }
+    fn import47(&mut self, _a0: i32, _a1: i32, _a2: i32) -> i32 {
         0
     }
 }
@@ -211,8 +216,8 @@ pub struct NativeInstance {
 
 impl NativeInstance {
     /// Constructs the guest and runs its two-stage initialization, matching the
-    /// wasmtime backend: `_initialize` (func60, WASI-reactor / C++ global ctors)
-    /// then `wasm_init` (func15923, whose returned status is ignored there too).
+    /// wasmtime backend: `_initialize` (func64, WASI-reactor / C++ global ctors)
+    /// then `wasm_init` (func19266, whose returned status is ignored there too).
     ///
     /// The preopen root is "/" — the same read-only filesystem guarantee the
     /// wasmtime backend gives (it preopens "/"). The analyzer's `AnalyzerOptions`
@@ -222,12 +227,12 @@ impl NativeInstance {
     /// under wasmtime. Without it the guest traps when cctz's read is refused.
     pub(crate) fn new() -> Self {
         let mut instance = guest::Instance::new(HostImports).with_preopen_root("/");
-        instance.func60();
+        instance.func64();
         // The returned status is deliberately not a failure signal: the reference
         // wazero glue (`spike/wazero.go`) and the wasmtime backend both ignore it
         // and fail only if the call traps, and no ABI note gives a nonzero value a
         // failure meaning. Keep all backends consistent with that.
-        let _wasm_init_status: i32 = instance.func15923();
+        let _wasm_init_status: i32 = instance.func19266();
         Self {
             instance,
             poisoned: false,
@@ -258,15 +263,15 @@ impl NativeInstance {
 }
 
 impl GuestInstance for NativeInstance {
-    // `wasm_alloc` (func61) and `wasm_free` (func62): u32<->i32 is a pure
+    // `wasm_alloc` (func65) and `wasm_free` (func66): u32<->i32 is a pure
     // reinterpretation of the same 32 bits (guest pointers, not values), so
     // `cast_signed`/`cast_unsigned` are exact and avoid a lossy `as`.
     fn alloc(&mut self, len: u32) -> Result<u32, Error> {
-        Ok(self.instance.func61(len.cast_signed()).cast_unsigned())
+        Ok(self.instance.func65(len.cast_signed()).cast_unsigned())
     }
 
     fn free(&mut self, ptr: u32) -> Result<(), Error> {
-        self.instance.func62(ptr.cast_signed());
+        self.instance.func66(ptr.cast_signed());
         Ok(())
     }
 

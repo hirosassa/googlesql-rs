@@ -29,22 +29,22 @@ const MID_ANALYZE_NEXT_STATEMENT: i32 = 1;
 const MID_ANALYZE_STATEMENT: i32 = 2;
 const MID_ANALYZE_TYPE: i32 = 4;
 
-const SVC_PARSE_RESUME_LOCATION: i32 = 696;
-const MID_NEW_RESUME_LOCATION_FROM_STRING: i32 = 2;
+const SVC_PARSE_RESUME_LOCATION: i32 = 761;
+const MID_NEW_RESUME_LOCATION_FROM_STRING: i32 = 1;
 const MID_RESUME_LOCATION_BYTE_POSITION: i32 = 10;
 const MID_FREE_RESUME_LOCATION: i32 = 14;
 
-const SVC_ANALYZER_OPTIONS: i32 = 554;
-const MID_NEW_ANALYZER_OPTIONS: i32 = 1;
-const MID_SET_PRUNE_UNUSED_COLUMNS: i32 = 80;
-const MID_SET_ALLOW_UNDECLARED_PARAMETERS: i32 = 57;
+const SVC_ANALYZER_OPTIONS: i32 = 611;
+const MID_NEW_ANALYZER_OPTIONS: i32 = 0;
+const MID_SET_PRUNE_UNUSED_COLUMNS: i32 = 81;
+const MID_SET_ALLOW_UNDECLARED_PARAMETERS: i32 = 58;
 const MID_ADD_QUERY_PARAMETER: i32 = 4;
 const MID_ADD_EXPRESSION_COLUMN: i32 = 2;
-const MID_SET_PARSE_LOCATION_RECORD_TYPE: i32 = 77;
-const MID_SET_LANGUAGE: i32 = 74;
-const MID_SET_PARAMETER_MODE: i32 = 76;
-const MID_SET_ERROR_MESSAGE_MODE: i32 = 69;
-const MID_FREE_ANALYZER_OPTIONS: i32 = 86;
+const MID_SET_PARSE_LOCATION_RECORD_TYPE: i32 = 78;
+const MID_SET_LANGUAGE: i32 = 75;
+const MID_SET_PARAMETER_MODE: i32 = 77;
+const MID_SET_ERROR_MESSAGE_MODE: i32 = 70;
+const MID_FREE_ANALYZER_OPTIONS: i32 = 87;
 
 /// `ParameterMode::PARAMETER_POSITIONAL`: query parameters are written `?` and
 /// matched by position. `GoogleSQL` numbers the enum from 1 (named = 1), so this is 2.
@@ -54,72 +54,72 @@ const PARAMETER_MODE_POSITIONAL: i32 = 2;
 /// source byte range for every resolved node that maps to one.
 const PARSE_LOCATION_RECORD_FULL_NODE_SCOPE: i32 = 2;
 
-const SVC_TYPE_FACTORY: i32 = 1420;
+const SVC_TYPE_FACTORY: i32 = 1561;
 const MID_NEW_TYPE_FACTORY: i32 = 0;
-const MID_FREE_TYPE_FACTORY: i32 = 62;
-const MID_GET_BIGNUMERIC: i32 = 41;
-const MID_GET_BOOL: i32 = 42;
-const MID_GET_BYTES: i32 = 43;
-const MID_GET_DATE: i32 = 44;
-const MID_GET_DATETIME: i32 = 45;
-const MID_GET_DOUBLE: i32 = 46;
-const MID_GET_GEOGRAPHY: i32 = 48;
-const MID_GET_INT64: i32 = 50;
-const MID_GET_INTERVAL: i32 = 51;
-const MID_GET_JSON: i32 = 52;
-const MID_GET_NUMERIC: i32 = 53;
-const MID_GET_STRING: i32 = 54;
-const MID_GET_TIME: i32 = 55;
-const MID_GET_TIMESTAMP: i32 = 56;
+const MID_FREE_TYPE_FACTORY: i32 = 69;
+const MID_GET_BIGNUMERIC: i32 = 46;
+const MID_GET_BOOL: i32 = 47;
+const MID_GET_BYTES: i32 = 48;
+const MID_GET_DATE: i32 = 50;
+const MID_GET_DATETIME: i32 = 51;
+const MID_GET_DOUBLE: i32 = 52;
+const MID_GET_GEOGRAPHY: i32 = 54;
+const MID_GET_INT64: i32 = 56;
+const MID_GET_INTERVAL: i32 = 57;
+const MID_GET_JSON: i32 = 58;
+const MID_GET_NUMERIC: i32 = 59;
+const MID_GET_STRING: i32 = 60;
+const MID_GET_TIME: i32 = 61;
+const MID_GET_TIMESTAMP: i32 = 62;
 const MID_MAKE_ARRAY_TYPE: i32 = 13;
-const MID_MAKE_STRUCT_TYPE: i32 = 33;
-const MID_MAKE_RANGE_TYPE: i32 = 26;
-const MID_MAKE_MAP_TYPE: i32 = 20;
-const MID_MAKE_ENUM_TYPE: i32 = 16;
-const MID_MAKE_PROTO_TYPE: i32 = 22;
+const MID_MAKE_STRUCT_TYPE: i32 = 35;
+const MID_MAKE_RANGE_TYPE: i32 = 31;
+const MID_MAKE_MAP_TYPE: i32 = 24;
+const MID_MAKE_ENUM_TYPE: i32 = 19;
+const MID_MAKE_PROTO_TYPE: i32 = 27;
 
-const SVC_SIMPLE_CATALOG: i32 = 1348;
+const SVC_SIMPLE_CATALOG: i32 = 1482;
 const MID_NEW_SIMPLE_CATALOG: i32 = 0;
 const MID_ADD_BUILTIN_FUNCTIONS_AND_TYPES: i32 = 3;
 const MID_ADD_FUNCTION: i32 = 10;
-const MID_ADD_TABLE_NAMED: i32 = 72;
-const MID_ADD_CATALOG_NAMED: i32 = 4;
-const MID_ADD_CONNECTION_NAMED: i32 = 6;
-const MID_ADD_CONSTANT_NAMED: i32 = 8;
-const MID_ADD_TYPE_NAMED: i32 = 75;
-const MID_ADD_TABLE_VALUED_FUNCTION_NAMED: i32 = 73;
-const MID_ADD_PROPERTY_GRAPH_NAMED: i32 = 68;
-const MID_FREE_SIMPLE_CATALOG: i32 = 114;
+const MID_ADD_TABLE_NAMED: i32 = 80;
+const MID_ADD_CATALOG_NAMED: i32 = 5;
+const MID_ADD_CONNECTION_NAMED: i32 = 7;
+const MID_ADD_CONSTANT_NAMED: i32 = 9;
+const MID_ADD_TYPE_NAMED: i32 = 86;
+const MID_ADD_TABLE_VALUED_FUNCTION_NAMED: i32 = 83;
+const MID_ADD_PROPERTY_GRAPH_NAMED: i32 = 74;
+const MID_FREE_SIMPLE_CATALOG: i32 = 129;
 
-const SVC_SIMPLE_TABLE: i32 = 1381;
+const SVC_SIMPLE_TABLE: i32 = 1520;
 const MID_NEW_SIMPLE_TABLE: i32 = 0;
-const MID_ADD_COLUMN_OWNED: i32 = 4;
-const MID_FREE_SIMPLE_TABLE: i32 = 27;
+const MID_ADD_COLUMN_OWNED: i32 = 5;
+const MID_FREE_SIMPLE_TABLE: i32 = 30;
 
-const SVC_SIMPLE_COLUMN: i32 = 1351;
+const SVC_SIMPLE_COLUMN: i32 = 1485;
 const MID_NEW_SIMPLE_COLUMN: i32 = 0;
 const MID_FREE_SIMPLE_COLUMN: i32 = 10;
 
-const SVC_SIMPLE_CONNECTION: i32 = 1353;
+const SVC_SIMPLE_CONNECTION: i32 = 1487;
 const MID_NEW_SIMPLE_CONNECTION: i32 = 0;
 const MID_FREE_SIMPLE_CONNECTION: i32 = 4;
 
 const SVC_DESCRIPTOR_POOL: i32 = 2;
 const MID_NEW_DESCRIPTOR_POOL: i32 = 0;
-const MID_BUILD_FILE: i32 = 5;
-const MID_FIND_ENUM_TYPE_BY_NAME: i32 = 12;
-const MID_FIND_MESSAGE_TYPE_BY_NAME: i32 = 20;
-const MID_FREE_DESCRIPTOR_POOL: i32 = 27;
+const MID_BUILD_FILE: i32 = 4;
+const MID_FIND_ENUM_TYPE_BY_NAME: i32 = 13;
+const MID_FIND_MESSAGE_TYPE_BY_NAME: i32 = 21;
+const MID_FREE_DESCRIPTOR_POOL: i32 = 29;
 
 const SVC_FILE_DESCRIPTOR_PROTO: i32 = 7;
 const MID_NEW_FILE_DESCRIPTOR_PROTO: i32 = 0;
-const MID_FREE_FILE_DESCRIPTOR_PROTO: i32 = 53;
+const MID_FREE_FILE_DESCRIPTOR_PROTO: i32 = 62;
 
 /// `MessageLite` is the protobuf base service; `FileDescriptorProto` inherits it,
 /// so a `FileDescriptorProto` handle can be populated from serialized bytes via
 /// `ParseFromString` rather than field-by-field setter calls.
 const SVC_MESSAGE_LITE: i32 = 10;
-const MID_PARSE_FROM_STRING: i32 = 14;
+const MID_PARSE_FROM_STRING: i32 = 16;
 
 /// Field numbers of a `FileDescriptorProto`: the file name and the repeated
 /// `enum_type` (each an `EnumDescriptorProto`).
@@ -135,43 +135,43 @@ const FIELD_ENUM_VALUE: u32 = 2;
 const FIELD_ENUM_VALUE_NAME: u32 = 1;
 const FIELD_ENUM_VALUE_NUMBER: u32 = 2;
 
-const SVC_FUNCTION_ARGUMENT_TYPE: i32 = 638;
-const MID_NEW_FUNCTION_ARGUMENT_TYPE: i32 = 2;
+const SVC_FUNCTION_ARGUMENT_TYPE: i32 = 701;
+const MID_NEW_FUNCTION_ARGUMENT_TYPE: i32 = 0;
 /// `NewFunctionArgumentType4`: a templated (kind-only) argument type.
-const MID_NEW_FUNCTION_ARGUMENT_TYPE_KIND: i32 = 3;
+const MID_NEW_FUNCTION_ARGUMENT_TYPE_KIND: i32 = 1;
 const MID_NEW_FUNCTION_ARGUMENT_TYPE_ANY_RELATION: i32 = 9;
 const MID_NEW_FUNCTION_ARGUMENT_TYPE_RELATION_WITH_SCHEMA: i32 = 13;
 /// `NewFunctionArgumentType5`: a kind-only argument type carrying `options`.
 const MID_NEW_FUNCTION_ARGUMENT_TYPE_KIND_OPTIONS: i32 = 4;
 /// `FunctionArgumentType::Options`, a non-owning view of the argument's options.
-const MID_FUNCTION_ARGUMENT_TYPE_OPTIONS: i32 = 45;
-const MID_FREE_FUNCTION_ARGUMENT_TYPE: i32 = 52;
+const MID_FUNCTION_ARGUMENT_TYPE_OPTIONS: i32 = 48;
+const MID_FREE_FUNCTION_ARGUMENT_TYPE: i32 = 55;
 /// `SignatureArgumentKind::ARG_TYPE_RELATION` as the ABI enum value (the proto
 /// enum value is one lower).
 const ARG_TYPE_RELATION: i32 = 10;
 
-const SVC_FUNCTION_SIGNATURE: i32 = 645;
-const MID_NEW_FUNCTION_SIGNATURE_WITH_OPTIONS: i32 = 1;
-const MID_NEW_FUNCTION_SIGNATURE: i32 = 2;
+const SVC_FUNCTION_SIGNATURE: i32 = 708;
+const MID_NEW_FUNCTION_SIGNATURE_WITH_OPTIONS: i32 = 2;
+const MID_NEW_FUNCTION_SIGNATURE: i32 = 1;
 const MID_FREE_FUNCTION_SIGNATURE: i32 = 46;
 
-const SVC_FUNCTION_SIGNATURE_OPTIONS: i32 = 647;
+const SVC_FUNCTION_SIGNATURE_OPTIONS: i32 = 709;
 const MID_NEW_FUNCTION_SIGNATURE_OPTIONS: i32 = 0;
 const MID_FUNCTION_SIGNATURE_OPTIONS_ADD_REQUIRED_FEATURE: i32 = 2;
 const MID_FUNCTION_SIGNATURE_OPTIONS_SET_IS_HIDDEN: i32 = 15;
 const MID_FUNCTION_SIGNATURE_OPTIONS_SET_IS_INTERNAL: i32 = 16;
 const MID_FREE_FUNCTION_SIGNATURE_OPTIONS: i32 = 21;
 
-const SVC_FUNCTION: i32 = 637;
-const MID_NEW_FUNCTION: i32 = 2;
+const SVC_FUNCTION: i32 = 700;
+const MID_NEW_FUNCTION: i32 = 3;
 const MID_FUNCTION_DESERIALIZE: i32 = 5;
 const MID_FUNCTION_ADD_SIGNATURE: i32 = 6;
 const MID_FUNCTION_GET_SIGNATURE: i32 = 19;
-const MID_FREE_FUNCTION: i32 = 55;
+const MID_FREE_FUNCTION: i32 = 59;
 
-const SVC_FUNCTION_PROTO: i32 = 643;
+const SVC_FUNCTION_PROTO: i32 = 706;
 const MID_NEW_FUNCTION_PROTO: i32 = 0;
-const MID_FREE_FUNCTION_PROTO: i32 = 57;
+const MID_FREE_FUNCTION_PROTO: i32 = 59;
 
 const MID_FUNCTION_SIGNATURE_ARGUMENT: i32 = 37;
 
@@ -246,20 +246,20 @@ const FUNCTION_PROTO_MODE_SCALAR: i32 = 1;
 /// `TypeKind::TYPE_INT64`, the placeholder return type of the carrier function.
 const TYPE_KIND_INT64: i32 = 2;
 
-const SVC_PROCEDURE: i32 = 704;
+const SVC_PROCEDURE: i32 = 769;
 const MID_NEW_PROCEDURE: i32 = 0;
 const MID_FREE_PROCEDURE: i32 = 6;
-const MID_ADD_PROCEDURE_NAMED: i32 = 65;
+const MID_ADD_PROCEDURE_NAMED: i32 = 72;
 
-const SVC_TVF_RELATION: i32 = 1401;
+const SVC_TVF_RELATION: i32 = 1541;
 const MID_NEW_TVF_RELATION: i32 = 0;
 const MID_FREE_TVF_RELATION: i32 = 10;
 
-const SVC_FIXED_OUTPUT_SCHEMA_TVF: i32 = 632;
-const MID_NEW_FIXED_OUTPUT_SCHEMA_TVF: i32 = 2;
+const SVC_FIXED_OUTPUT_SCHEMA_TVF: i32 = 695;
+const MID_NEW_FIXED_OUTPUT_SCHEMA_TVF: i32 = 1;
 const MID_FREE_FIXED_OUTPUT_SCHEMA_TVF: i32 = 5;
 
-const SVC_SIMPLE_PROPERTY_GRAPH: i32 = 1376;
+const SVC_SIMPLE_PROPERTY_GRAPH: i32 = 1510;
 const MID_NEW_SIMPLE_PROPERTY_GRAPH: i32 = 0;
 const MID_ADD_GRAPH_EDGE_TABLE: i32 = 2;
 const MID_ADD_GRAPH_LABEL: i32 = 3;
@@ -267,22 +267,22 @@ const MID_ADD_GRAPH_NODE_TABLE: i32 = 4;
 const MID_ADD_GRAPH_PROPERTY_DECLARATION: i32 = 5;
 const MID_FREE_SIMPLE_PROPERTY_GRAPH: i32 = 14;
 
-const SVC_GRAPH_NODE_TABLE: i32 = 1367;
+const SVC_GRAPH_NODE_TABLE: i32 = 1501;
 const MID_NEW_GRAPH_NODE_TABLE: i32 = 0;
 
-const SVC_GRAPH_EDGE_TABLE: i32 = 1361;
+const SVC_GRAPH_EDGE_TABLE: i32 = 1495;
 const MID_NEW_GRAPH_EDGE_TABLE: i32 = 0;
 
-const SVC_GRAPH_NODE_TABLE_REFERENCE: i32 = 1368;
+const SVC_GRAPH_NODE_TABLE_REFERENCE: i32 = 1502;
 const MID_NEW_GRAPH_NODE_TABLE_REFERENCE: i32 = 0;
 
-const SVC_GRAPH_ELEMENT_LABEL: i32 = 1364;
+const SVC_GRAPH_ELEMENT_LABEL: i32 = 1498;
 const MID_NEW_GRAPH_ELEMENT_LABEL: i32 = 0;
 
-const SVC_GRAPH_PROPERTY_DECLARATION: i32 = 1370;
+const SVC_GRAPH_PROPERTY_DECLARATION: i32 = 1504;
 const MID_NEW_GRAPH_PROPERTY_DECLARATION: i32 = 0;
 
-const SVC_GRAPH_PROPERTY_DEFINITION: i32 = 1372;
+const SVC_GRAPH_PROPERTY_DEFINITION: i32 = 1506;
 const MID_NEW_GRAPH_PROPERTY_DEFINITION: i32 = 0;
 
 /// Field numbers of a `TVFRelationProto` (its repeated columns) and of a
@@ -293,19 +293,19 @@ const FIELD_TVF_RELATION_COLUMN_PROTO_TYPE: u32 = 2;
 
 /// Field numbers of a `TVFRelation::Column` (`TVFSchemaColumn`) submessage: the
 /// column name and its type handle.
-const FIELD_TVF_COLUMN_NAME: u32 = 3;
-const FIELD_TVF_COLUMN_TYPE: u32 = 5;
+const FIELD_TVF_COLUMN_NAME: u32 = 4;
+const FIELD_TVF_COLUMN_TYPE: u32 = 6;
 
-const SVC_SIMPLE_CONSTANT: i32 = 1355;
+const SVC_SIMPLE_CONSTANT: i32 = 1489;
 const MID_NEW_SIMPLE_CONSTANT: i32 = 0;
 const MID_FREE_SIMPLE_CONSTANT: i32 = 8;
 
-const SVC_VALUE: i32 = 1429;
+const SVC_VALUE: i32 = 1570;
 const MID_NEW_VALUE_BOOL: i32 = 3;
 const MID_NEW_VALUE_DOUBLE: i32 = 9;
 const MID_NEW_VALUE_INT64: i32 = 18;
-const MID_NEW_VALUE_STRING: i32 = 44;
-const MID_FREE_VALUE: i32 = 153;
+const MID_NEW_VALUE_STRING: i32 = 45;
+const MID_FREE_VALUE: i32 = 162;
 
 /// `FunctionEnums::Mode::SCALAR` — a plain scalar function.
 const FUNCTION_MODE_SCALAR: i32 = 2;
@@ -362,8 +362,8 @@ const USER_FUNCTION_GROUP: &str = "UDF";
 /// Field of `BuiltinFunctionOptions` that carries the `LanguageOptions` handle.
 const FIELD_BUILTIN_OPTIONS_LANGUAGE: u32 = 4;
 
-const SVC_ANALYZER_OUTPUT: i32 = 558;
-const MID_FREE_ANALYZER_OUTPUT: i32 = 11;
+const SVC_ANALYZER_OUTPUT: i32 = 615;
+const MID_FREE_ANALYZER_OUTPUT: i32 = 12;
 
 /// A column type that a user table can expose to the analyzer.
 ///
@@ -2061,6 +2061,9 @@ pub struct Catalog {
     /// they are an analysis-wide setting honored only on the top-level catalog.
     pub expression_columns: Vec<ColumnDef>,
 }
+
+/// A property graph's declared properties: lower-cased name -> (type, declaration handle).
+type PropertyDeclarations = HashMap<String, (ColumnType, u64)>;
 
 /// The names claimed so far in one namespace of the guest, compared
 /// case-insensitively (ASCII only, as the guest does).
@@ -4683,6 +4686,7 @@ impl Module {
         handles: &mut Vec<Handle>,
     ) -> Result<(), Error> {
         let graph_handle = self.new_property_graph(&graph.name)?;
+        let mut declarations = HashMap::new();
         let mut node_ptrs = Vec::with_capacity(graph.node_tables.len());
         for node in &graph.node_tables {
             let node_ptr = self.add_graph_node_table(
@@ -4690,6 +4694,7 @@ impl Module {
                 type_factory,
                 &graph.name,
                 node,
+                &mut declarations,
                 handles,
             )?;
             node_ptrs.push((node.name.as_str(), node_ptr));
@@ -4701,6 +4706,7 @@ impl Module {
                 &graph.name,
                 edge,
                 &node_ptrs,
+                &mut declarations,
                 handles,
             )?;
         }
@@ -4735,11 +4741,12 @@ impl Module {
         type_factory: u64,
         graph_name: &str,
         node: &GraphNodeTableDef,
+        declarations: &mut PropertyDeclarations,
         handles: &mut Vec<Handle>,
     ) -> Result<u64, Error> {
         let input = self.add_input_table(type_factory, &node.name, &node.columns)?;
         let (label_ptrs, definition_ptrs) =
-            self.build_graph_labels(graph, type_factory, graph_name, &node.labels)?;
+            self.build_graph_labels(graph, type_factory, graph_name, &node.labels, declarations)?;
         let node_ptr = self.new_graph_node_table(
             &node.name,
             graph_name,
@@ -4757,6 +4764,10 @@ impl Module {
     /// [`add_graph_node_table`](Self::add_graph_node_table) but additionally
     /// pinning each edge to its source and destination node tables via
     /// references looked up in `node_ptrs` (name → node table handle).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors add_graph_node_table plus the node references the edge needs"
+    )]
     fn add_graph_edge_table(
         &mut self,
         graph: u64,
@@ -4764,11 +4775,12 @@ impl Module {
         graph_name: &str,
         edge: &GraphEdgeTableDef,
         node_ptrs: &[(&str, u64)],
+        declarations: &mut PropertyDeclarations,
         handles: &mut Vec<Handle>,
     ) -> Result<(), Error> {
         let input = self.add_input_table(type_factory, &edge.name, &edge.columns)?;
         let (label_ptrs, definition_ptrs) =
-            self.build_graph_labels(graph, type_factory, graph_name, &edge.labels)?;
+            self.build_graph_labels(graph, type_factory, graph_name, &edge.labels, declarations)?;
         let source = self.new_graph_node_reference(&edge.source, node_ptrs)?;
         let destination = self.new_graph_node_reference(&edge.destination, node_ptrs)?;
         let edge_ptr = self.new_graph_edge_table(
@@ -4796,6 +4808,7 @@ impl Module {
         type_factory: u64,
         graph_name: &str,
         labels: &[GraphLabelDef],
+        declarations: &mut PropertyDeclarations,
     ) -> Result<(Vec<u64>, Vec<u64>), Error> {
         let mut label_ptrs = Vec::with_capacity(labels.len());
         let mut definition_ptrs =
@@ -4803,10 +4816,32 @@ impl Module {
         for label in labels {
             let mut declaration_ptrs = Vec::with_capacity(label.properties.len());
             for property in &label.properties {
-                let property_type = self.build_column_type(type_factory, &property.ty)?;
-                let declaration =
-                    self.new_graph_property_declaration(&property.name, graph_name, property_type)?;
-                self.register_property_declaration(graph, declaration)?;
+                // The guest aborts when a second declaration of a property name
+                // reaches an element table, so one declaration is shared by every
+                // label that exposes the property.
+                let declaration = match declarations.get(&property.name.to_ascii_lowercase()) {
+                    Some((declared_ty, declaration)) if *declared_ty == property.ty => *declaration,
+                    Some(_) => {
+                        return Err(Error::Protocol(format!(
+                            "property `{}` is declared with different types in graph `{graph_name}`",
+                            property.name
+                        )));
+                    }
+                    None => {
+                        let property_type = self.build_column_type(type_factory, &property.ty)?;
+                        let declaration = self.new_graph_property_declaration(
+                            &property.name,
+                            graph_name,
+                            property_type,
+                        )?;
+                        self.register_property_declaration(graph, declaration)?;
+                        declarations.insert(
+                            property.name.to_ascii_lowercase(),
+                            (property.ty.clone(), declaration),
+                        );
+                        declaration
+                    }
+                };
                 let definition =
                     self.new_graph_property_definition(declaration, &property.value_sql)?;
                 declaration_ptrs.push(declaration);

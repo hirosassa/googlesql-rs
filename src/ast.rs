@@ -13,35 +13,35 @@ use crate::error::{Error, check_error};
 use crate::pb;
 use crate::runtime::Module;
 
-const SVC_AST_NODE_BASE: i32 = 331;
+const SVC_AST_NODE_BASE: i32 = 380;
 const MID_NUM_CHILDREN: i32 = 32;
 const MID_CHILD: i32 = 26;
-const MID_START_LOCATION: i32 = 39;
+const MID_START_LOCATION: i32 = 40;
 const MID_END_LOCATION: i32 = 27;
 
-const SVC_LOCATION_POINT: i32 = 693;
+const SVC_LOCATION_POINT: i32 = 758;
 const MID_GET_BYTE_OFFSET: i32 = 4;
 
-const SVC_AST_IDENTIFIER: i32 = 280;
+const SVC_AST_IDENTIFIER: i32 = 323;
 const MID_IDENTIFIER_GET_AS_STRING: i32 = 1;
 
-const SVC_AST_BINARY_EXPRESSION: i32 = 72;
+const SVC_AST_BINARY_EXPRESSION: i32 = 78;
 const MID_BINARY_IS_NOT: i32 = 3;
 const MID_BINARY_OP: i32 = 5;
 
-const SVC_AST_UNARY_EXPRESSION: i32 = 514;
+const SVC_AST_UNARY_EXPRESSION: i32 = 569;
 const MID_UNARY_OP: i32 = 3;
 
-const SVC_AST_EXPRESSION_SUBQUERY: i32 = 186;
+const SVC_AST_EXPRESSION_SUBQUERY: i32 = 204;
 const MID_SUBQUERY_MODIFIER: i32 = 3;
 
-const SVC_AST_PRINTABLE_LEAF: i32 = 397;
+const SVC_AST_PRINTABLE_LEAF: i32 = 450;
 const MID_LEAF_IMAGE: i32 = 1;
-const SVC_AST_BOOLEAN_LITERAL: i32 = 74;
+const SVC_AST_BOOLEAN_LITERAL: i32 = 80;
 const MID_BOOLEAN_VALUE: i32 = 1;
-const SVC_AST_STRING_LITERAL: i32 = 475;
+const SVC_AST_STRING_LITERAL: i32 = 529;
 const MID_STRING_VALUE: i32 = 2;
-const SVC_AST_BYTES_LITERAL: i32 = 83;
+const SVC_AST_BYTES_LITERAL: i32 = 90;
 const MID_BYTES_VALUE: i32 = 0;
 
 const KIND_IDENTIFIER: &str = "ASTIdentifier";
@@ -123,7 +123,8 @@ pub enum BinaryOp {
     Multiply,
     /// `/`.
     Divide,
-    /// `||` (string/array concatenation).
+    /// `||` (string/array concatenation). Since googlesql.wasm v0.5.0 the parser
+    /// emits `||` as an `ASTConcatExpr` instead, so this is no longer produced.
     Concat,
     /// `IS DISTINCT FROM`.
     Distinct,
