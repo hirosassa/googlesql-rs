@@ -11,8 +11,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `TvfArgument::Relation(schema)` can now be named when it is required (#261). The schema
   is still enforced through the name, e.g. `f(r => (SELECT 1 AS a))`.
+- The prefix `**` operator is now accepted by the parser and formatter (new in
+  googlesql.wasm v0.5.0; it was a syntax error in v0.4.0, e.g. `SELECT ** a`). Formatting
+  nested `**` is not idempotent, see Known limitations (#265).
 
 ### Changed
+
+- googlesql.wasm is updated from v0.4.0 to v0.5.0 (GoogleSQL 2026.12.1) (#264). The
+  host ABI service and method ids are remapped for the new module, and the native guest
+  is regenerated from it.
+
+- **BREAKING:** with googlesql.wasm v0.5.0, `||` is parsed as an `ASTConcatExpr` node
+  instead of an `ASTBinaryExpression` (#264). For such a node `AstNode::binary_operator()`
+  returns `None`, and `BinaryOp::Concat` is no longer produced (the variant remains, so
+  matches stay exhaustive). Code that detected concatenation through the operator must
+  check the node kind instead; it is n-ary, so the operands of `a || b || c` are the three `children()` of one node. Migrate:
+
+  ```rust
+  // before
+  let is_concat = node.binary_operator().is_some_and(|op| op.operator() == BinaryOp::Concat);
+  // after
+  let is_concat = node.kind() == "ASTConcatExpr";
+  ```
+
+- A property graph that declares the same property name in several labels or element
+  tables now shares one declaration per name, because the v0.5.0 guest aborts on a second
+  declaration. A name declared with different types in one graph is rejected with
+  `Error::Protocol` (#264).
 
 - The `Error::Protocol` messages for rejected TVF relation arguments now state the cause:
   a repeated relation is unsupported upstream (permanent), and an optional
