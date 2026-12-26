@@ -677,7 +677,7 @@ fn env_stub_call(
     }
     // Semaphore waits succeed immediately in a single-threaded context.
     if name.contains("SemWait") || name.contains("sem_wait") {
-        if let Some(slot) = results.get_mut(0) {
+        if let Some(slot) = results.first_mut() {
             *slot = Val::I32(1);
         }
         return Ok(());
@@ -687,7 +687,7 @@ fn env_stub_call(
         let size = params.first().and_then(Val::i32).unwrap_or(64);
         let size = if size <= 0 { 64 } else { size };
         let ptr = alloc_via_caller(caller, size).unwrap_or(0);
-        if let Some(slot) = results.get_mut(0) {
+        if let Some(slot) = results.first_mut() {
             *slot = Val::I32(ptr);
         }
         return Ok(());
