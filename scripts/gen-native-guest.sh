@@ -43,18 +43,19 @@ wasm2rs_bin="$wasm2rs_dir/target/release/wasm2rs"
 
 echo "==> transpiling $wasm -> $out_dir (split: 200 funcs/file, call-depth limit: ${call_depth_limit:-none})"
 mkdir -p "$out_dir"
-# wasm2rs overwrites Cargo.toml with its own manifest (e.g. no `panic = "abort"`);
-# restore the committed one (also on failure) so the tree stays clean and the
-# digest is stable. Backed up before the delete so a missing manifest aborts first.
+# wasm2rs overwrites Cargo.toml with its own manifest (e.g. no `panic = "abort"`),
+# so it runs in a scratch dir and Cargo.toml is never copied back: the committed one
+# stays in place and the digest is stable.
 [[ -f "$out_dir/Cargo.toml" ]] || { echo "error: $out_dir/Cargo.toml missing" >&2; exit 1; }
-manifest_backup="$(mktemp)"
-trap 'cp "$manifest_backup" "$out_dir/Cargo.toml"; rm -f "$manifest_backup"' EXIT
-cp "$out_dir/Cargo.toml" "$manifest_backup"
-# The set of funcs_N.rs / data_N.bin files varies with the wasm and wasm2rs
-# version; an orphan from a previous run would skew native-guest-digest.sh,
-# which hashes every file under native/guest.
-find "$out_dir" -type f ! -name Cargo.toml -delete
-"$wasm2rs_bin" ${call_depth_limit:+--call-depth-limit="$call_depth_limit"} "$wasm" "$out_dir" 200 0
+staging="$(mktemp -d)"
+trap 'rm -rf "$staging"' EXIT
+"$wasm2rs_bin" ${call_depth_limit:+--call-depth-limit="$call_depth_limit"} "$wasm" "$staging" 200 0
+# Sync rather than wipe-and-copy: the set of funcs_N.rs / data_N.bin files varies
+# with the wasm and wasm2rs version (orphans would skew native-guest-digest.sh,
+# which hashes every file under native/guest, so they are removed), but files whose
+# content is unchanged must keep their mtime so cargo's fingerprint of the cached
+# `guest` build stays valid (see sync-unchanged.sh).
+"$repo_root/scripts/sync-unchanged.sh" "$staging" "$out_dir" Cargo.toml
 
 echo "==> generating native/dispatch.rs from the wasm export section"
 python3 "$repo_root/scripts/gen-native-dispatch.py"
