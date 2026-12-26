@@ -172,6 +172,18 @@ jobs:
             fi
           fi
 
+      # Runs the differential test against the exact opt-level-3 cdylib that is
+      # about to be published. CI's `native-ffi` job only exercises a dev-profile
+      # build on Linux, so a platform- or profile-specific trap in the shipped
+      # artifact (v0.1.4: macOS rejected the absolute `/usr/share/zoneinfo`
+      # symlink and every analyze call trapped) would otherwise reach a Release
+      # unnoticed. Runs before the upload so a failing artifact is never published.
+      - name: Smoke-test the release cdylib (differential test vs wasmtime)
+        working-directory: googlesql-rs
+        env:
+          GUEST_FFI_LIB: ${{ github.workspace }}/googlesql-rs/native/guest-ffi/target/release
+        run: cargo test --features wasmtime --test native_ffi
+
       - name: Compress and checksum the cdylib
         id: asset
         working-directory: googlesql-rs
