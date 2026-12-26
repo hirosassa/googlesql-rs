@@ -1286,11 +1286,59 @@ fn has_tvf_scan(node: &googlesql::ResolvedNode) -> bool {
     node.kind() == "ResolvedTVFScan" || node.children().iter().any(has_tvf_scan)
 }
 
-/// A `Relation(schema)` TVF argument can be required and named (#261): the name
-/// resolves, the schema is still enforced, and the resolved tree is produced. A
-/// relation with a schema cannot be optional (the bundled wasm drops the
-/// cardinality, #247) and no relation can be repeated (an upstream `CHECK`); both
-/// are an `Error::Protocol` naming the cause, and leave the module usable.
+/// An optional `Relation(schema)` argument (#247), unnamed and named, may be omitted;
+/// a supplied input is still checked against the schema and cannot be repeated.
+fn assert_optional_relation_schema_tvf(
+    module: &mut Module,
+    catalog_with: &dyn Fn(TvfDef) -> Catalog,
+    schema: impl Fn() -> Vec<ColumnDef>,
+    named_r: &googlesql::ArgumentOptions,
+) {
+    use googlesql::{ArgumentCardinality, ArgumentOptions, TvfArgument};
+
+    // Optional: the cardinality survives the schema, so the argument may be omitted
+    // while a supplied one is still checked against the schema.
+    for (options, supplied) in [
+        (ArgumentOptions::default(), "TABLE t"),
+        (named_r.clone(), "r => (SELECT 1 AS a)"),
+    ] {
+        let catalog = catalog_with(
+            TvfDef::new("f", [column("a")])
+                .with_arguments([TvfArgument::Relation(schema())])
+                .with_cardinalities([ArgumentCardinality::Optional])
+                .with_argument_options([options]),
+        );
+        for sql in [
+            "SELECT * FROM f()".to_owned(),
+            format!("SELECT * FROM f({supplied})"),
+        ] {
+            module
+                .analyze_statement_in(&sql, &catalog)
+                .unwrap_or_else(|e| panic!("optional: {sql} must resolve: {e:?}"));
+        }
+        let tree = module
+            .resolved_tree_in("SELECT * FROM f()", &catalog)
+            .expect("resolved tree")
+            .expect("a resolved tree");
+        assert!(has_tvf_scan(&tree), "a TVF scan is expected in {tree:?}");
+        let wrong = module.analyze_statement_in("SELECT * FROM f((SELECT 'x' AS a))", &catalog);
+        assert!(
+            matches!(wrong, Err(Error::GoogleSql(_))),
+            "a wrong-typed optional input must be rejected: {wrong:?}"
+        );
+        let twice = module.analyze_statement_in("SELECT * FROM f(TABLE t, TABLE t)", &catalog);
+        assert!(
+            matches!(twice, Err(Error::GoogleSql(_))),
+            "an optional relation is not repeated: {twice:?}"
+        );
+    }
+}
+
+/// A `Relation(schema)` TVF argument can be required, named (#261) and optional
+/// (#247): the name resolves, an optional one may be omitted, the schema is still
+/// enforced, and the resolved tree is produced. No relation can be repeated (an
+/// upstream `CHECK`); that is an `Error::Protocol` naming the cause, and leaves the
+/// module usable.
 pub fn assert_named_relation_schema_tvf(new: fn() -> Result<Module, Error>) {
     use googlesql::{ArgumentCardinality, ArgumentOptions, TvfArgument};
 
@@ -1346,19 +1394,9 @@ pub fn assert_named_relation_schema_tvf(new: fn() -> Result<Module, Error>) {
         "an unknown name must be rejected: {unknown:?}"
     );
 
+    assert_optional_relation_schema_tvf(&mut module, &catalog_with, schema, &named_r);
+
     let rejected = [
-        (
-            ArgumentCardinality::Optional,
-            ArgumentOptions::default(),
-            "cannot be optional",
-            "issues/247",
-        ),
-        (
-            ArgumentCardinality::Optional,
-            named_r.clone(),
-            "cannot be optional",
-            "issues/247",
-        ),
         (
             ArgumentCardinality::Repeated,
             ArgumentOptions::default(),

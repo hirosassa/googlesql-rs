@@ -115,7 +115,7 @@ fn native_error_locations_are_structured() {
     common::assert_error_locations(Module::new_native);
 }
 
-/// A required `Relation(schema)` TVF argument can be named; optional and repeated are
+/// A required `Relation(schema)` TVF argument can be named and optional; repeated is
 /// rejected with the cause.
 #[test]
 fn named_relation_schema_tvf_argument() {

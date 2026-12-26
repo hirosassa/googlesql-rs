@@ -3925,11 +3925,8 @@ fn tvf_rejects_unsupported_relation_argument_shapes_without_poisoning_the_module
             .with_arguments([TvfArgument::AnyRelation])
             .with_cardinalities([ArgumentCardinality::Repeated]),
         TvfDef::new("f", tvf_columns())
-            .with_arguments([TvfArgument::Relation(schema.clone())])
-            .with_cardinalities([ArgumentCardinality::Repeated]),
-        TvfDef::new("f", tvf_columns())
             .with_arguments([TvfArgument::Relation(schema)])
-            .with_cardinalities([ArgumentCardinality::Optional]),
+            .with_cardinalities([ArgumentCardinality::Repeated]),
         TvfDef::new("f", tvf_columns())
             .with_arguments([TvfArgument::AnyRelation])
             .with_cardinalities([ArgumentCardinality::Optional])
@@ -4243,7 +4240,7 @@ fn window_ordering_support_rejects_unrepresentable_options() {
     );
 }
 
-/// A required `Relation(schema)` TVF argument can be named; optional and repeated are
+/// A required `Relation(schema)` TVF argument can be named and optional; repeated is
 /// rejected with the cause.
 #[test]
 fn named_relation_schema_tvf_argument() {
