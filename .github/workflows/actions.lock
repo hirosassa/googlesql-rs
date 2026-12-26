@@ -3,6 +3,9 @@
 # Docs: https://gh.io/actions-lockfile
 version: 'v0.0.3'
 workflows:
+    '.github/workflows/abi-check.yaml':
+        - 'actions/checkout@v7.0.1'
+        - 'taiki-e/install-action@v2.91.1'
     '.github/workflows/fuzz.yaml':
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
@@ -33,6 +36,10 @@ workflows:
         - 'actions/checkout@v7.0.1'
     '.github/workflows/wasm-update.yaml':
         - 'actions/checkout@v7.0.1'
+        - 'taiki-e/install-action@v2.91.1'
+    '.github/workflows/wasm2rs-update.yaml':
+        - 'actions/checkout@v7.0.1'
+        - 'taiki-e/install-action@v2.91.1'
 dependencies:
     'actions/cache@v6.1.0':
         ref: 'v6.1.0'
