@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-27
+
 ### Added
 
 - `TvfArgument::Relation(schema)` can now be named when it is required (#261). The schema
@@ -43,6 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tables now shares one declaration per name, because the v0.5.0 guest aborts on a second
   declaration. A name declared with different types in one graph is rejected with
   `Error::Protocol` (#264).
+
+- Clean builds are faster: the `wasmtime` dependency is trimmed to the features this crate
+  uses (the public `wasmtime` feature is unchanged) and the package uses resolver 1 so each
+  crate in the wasmtime tree is built once (#263).
 
 - The `Error::Protocol` message for a rejected repeated TVF relation argument now states
   the cause: it is unsupported upstream (permanent), see the README Limitations (#247).
@@ -170,6 +176,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or named `TvfArgument::Relation(schema)` and a default on any relation argument abort
   the guest in the engine, so they are rejected with `Error::Protocol` before any engine
   call (see the README's Limitations).
+- `sqlfmt`, `lineage` and `lint` command-line examples (`examples/`), smoke-run in CI (#238).
 - Formatter property tests (`tests/property.rs`): idempotence and re-parsability over the
   existing test SQL and a `proptest` grammar, on both the `wasmtime` and `native-ffi`
   engines; plus `cargo-fuzz` targets in `fuzz/` (`parse_format`, `format_idempotent`,
@@ -180,8 +187,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   inferred from the source text. Additive: `Error`, `SqlError` and `ErrorLocation`
   are unchanged, so this is not a breaking change.
 - `aarch64-unknown-linux-gnu` joins the `native-ffi` prebuilt-cdylib targets (built on
-  `ubuntu-24.04-arm` and exercised by the `native-ffi` CI job). Until the next
-  `native-ffi-v*` release is published and pinned, build with `GUEST_FFI_LIB` on that target.
+  `ubuntu-24.04-arm` and exercised by the `native-ffi` CI job); it is shipped from
+  `native-ffi-v0.1.5` (#236, #277).
   Windows (`x86_64-pc-windows-msvc`) was evaluated and is not shipped: the wasm2rs-generated
   guest uses `std::os::unix` APIs and does not compile with MSVC. x86_64 macOS is not
   planned (Intel Mac is end of life); use `GUEST_FFI_LIB`.
