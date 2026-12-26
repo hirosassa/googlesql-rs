@@ -60,6 +60,9 @@ jobs:
   native:
     name: native backend (wasm2rs)
     runs-on: ubuntu-latest
+    # ~2x the slowest green run (23 min, cold cache). A hung runner (rustc near the
+    # 16GB limit on the ~2.6M LOC guest crate) otherwise holds the job for 50 min - 2h45m.
+    timeout-minutes: 45
     steps:
       - name: Checkout googlesql-rs
         uses: actions/checkout@v7.0.1
@@ -160,6 +163,7 @@ jobs:
   prebuilt:
     name: native prebuilt (fetch roundtrip)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout googlesql-rs
         uses: actions/checkout@v7.0.1
@@ -255,6 +259,7 @@ jobs:
   native-ffi:
     name: native-ffi backend (C-ABI cdylib, ${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
