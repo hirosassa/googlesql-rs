@@ -16,9 +16,9 @@
 /// locally built cdylib) works. A target absent from this table has no prebuilt
 /// and must be built from source.
 const NATIVE_FFI_SHA256: &[(&str, &str)] = &[
-    ("aarch64-apple-darwin", "95432cbaa9efcf478641470be4246f37cae73e0d3ff869385f12b00130b87f4c"),
-    ("x86_64-unknown-linux-gnu", "856de8200865494c5b132618660fe06ef609286f998902f9b979aa202a6056d0"),
-    ("aarch64-unknown-linux-gnu", NATIVE_FFI_SHA_PENDING),
+    ("aarch64-apple-darwin", "65e4155bfdfd8433f100edda4244c3ca46cc2a11a3decac51ff10dfb9e52beb0"),
+    ("x86_64-unknown-linux-gnu", "c4ce04b2e717be7ad2655dfaf8b109e7613bc7f7691e98d81e725cf46372e1b8"),
+    ("aarch64-unknown-linux-gnu", "73b69b4c8b66ee1f3e6ed7ad7c075da56276057980174f66a186fb8e6665cd3d"),
 ];
 
 /// Placeholder pin for a target whose prebuilt cdylib has not been published
