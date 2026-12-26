@@ -24,9 +24,9 @@
 # TARBALL_URL via scripts/set-native-guest-lock.sh), then republish with
 # .github/workflows/release-native-guest.yaml.
 WASM_VERSION=v0.5.0
-WASM2RS_REF=faa86b90749b3fb9a664ecf79cd371d51e7310a0 # v0.7.0
+WASM2RS_REF=85cca211f7629482ca61151b7ba514296e397ef8 # v0.8.0
 CALL_DEPTH_LIMIT=1800
-CONTENT_SHA256=cea6f90406000ac922a92e6b51995b581d70b19b37312a33be08a30ca763b3ed
-RELEASE_TAG=native-guest-v0.5.0-faa86b9-d1800
+CONTENT_SHA256=2ebaf4bb3b7442e12fb36960ad98e29fbddc531ad5349e306737d7080dd5c4d8
+RELEASE_TAG=native-guest-v0.5.0-85cca21-d1800
 TARBALL_NAME=native-guest.tar.gz
-TARBALL_URL=https://github.com/hirosassa/googlesql-rs/releases/download/native-guest-v0.5.0-faa86b9-d1800/native-guest.tar.gz
+TARBALL_URL=https://github.com/hirosassa/googlesql-rs/releases/download/native-guest-v0.5.0-85cca21-d1800/native-guest.tar.gz
