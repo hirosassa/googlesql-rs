@@ -17,6 +17,8 @@ on:
       - 'scripts/test_check_wasm_abi.py'
       - 'scripts/set-native-guest-lock.sh'
       - 'scripts/test-set-native-guest-lock.sh'
+      - 'scripts/sync-unchanged.sh'
+      - 'scripts/test-sync-unchanged.sh'
       - 'scripts/native-guest.lock'
       - '.github/workflows/abi-check.yaml'
 
@@ -41,6 +43,7 @@ jobs:
         run: |
           python3 -m unittest discover scripts
           scripts/test-set-native-guest-lock.sh
+          scripts/test-sync-unchanged.sh
 
       - name: Fetch the pinned googlesql.wasm
         run: |

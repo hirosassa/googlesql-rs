@@ -27,6 +27,7 @@ on:
       - 'build.rs'
       - 'scripts/gen-native-guest.sh'
       - 'scripts/gen-native-dispatch.py'
+      - 'scripts/sync-unchanged.sh'
       - '.github/workflows/native.yaml'
       # The prebuilt-distribution scripts and their pin, validated by the
       # `prebuilt` job below.
@@ -123,6 +124,28 @@ jobs:
           # anyway) and keeps the shared, PR-restorable cache seeded from `main`.
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      - name: Identify the toolchain for the guest cache key
+        id: rustc
+        run: echo "hash=$(rustc -vV | sha256sum | cut -c1-16)" >>"$GITHUB_OUTPUT"
+
+      # rust-cache cannot keep the guest's build artifacts here: `native/guest` sits
+      # inside the `googlesql-rs` workspace root, and rust-cache only retains path
+      # packages OUTSIDE the root. And cargo fingerprints path deps by source mtime,
+      # so the generated sources must come back with their original mtimes (and
+      # gen-native-guest.sh leaves unchanged files alone). Restoring both lets the
+      # ~15GB-peak guest rustc run be skipped on a warm cache.
+      - name: Restore the generated guest and its build artifacts
+        id: guest-cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            googlesql-rs/native/guest
+            !googlesql-rs/native/guest/Cargo.toml
+            googlesql-rs/native/dispatch.rs
+            googlesql-rs/target/debug/.fingerprint/guest-*
+            googlesql-rs/target/debug/deps/*guest-*
+          key: guest-native-${{ runner.os }}-${{ runner.arch }}-${{ env.WASM2RS_REF }}-${{ steps.rustc.outputs.hash }}-${{ hashFiles('googlesql-rs/build.rs', 'googlesql-rs/scripts/native-guest.lock', 'googlesql-rs/scripts/gen-native-guest.sh', 'googlesql-rs/scripts/gen-native-dispatch.py', 'googlesql-rs/native/guest/Cargo.toml') }}
+
       - name: Fetch the pinned googlesql.wasm (same version the build downloads)
         working-directory: googlesql-rs
         run: |
@@ -142,13 +165,25 @@ jobs:
           WASM2RS_DIR: ${{ github.workspace }}/wasm2rs
         run: scripts/gen-native-guest.sh
 
-      - name: Clippy (native backend)
+      - name: Lint and build (native backend)
         working-directory: googlesql-rs
         # `--no-default-features` drops the default `native-ffi` backend (whose
         # cdylib this job does not build), then enables the wasm2rs `native`
         # engine plus the `wasmtime` baseline its differential tests compare
         # against.
-        run: cargo clippy --all-targets --no-default-features --features native,wasmtime -- -D warnings -W clippy::nursery
+        #
+        # Not `cargo clippy`: that is a `check` build, a different cargo unit from
+        # the one the tests need, so the ~15GB-peak `guest` rustc would run twice.
+        # Instead compile normally with clippy-driver as the workspace wrapper:
+        # only workspace members (here: googlesql) are linted; `guest` is excluded
+        # from the workspace and is compiled by plain rustc, as the one build the
+        # test steps below reuse. The lint set is the same as the former
+        # `cargo clippy --all-targets -- -D warnings -W clippy::nursery`
+        # (CLIPPY_ARGS is how cargo-clippy hands those flags to the driver).
+        env:
+          RUSTC_WORKSPACE_WRAPPER: clippy-driver
+          CLIPPY_ARGS: -D__CLIPPY_HACKERY__warnings__CLIPPY_HACKERY__-W__CLIPPY_HACKERY__clippy::nursery
+        run: cargo build --all-targets --no-default-features --features native,wasmtime
 
       - name: Differential tests vs wasmtime
         working-directory: googlesql-rs
@@ -159,6 +194,19 @@ jobs:
         run: |
           cargo test --no-default-features --features native,wasmtime --lib 'native_backend::'
           cargo test --no-default-features --features native,wasmtime --test native
+
+      - name: Save the generated guest and its build artifacts
+        # Only `main` seeds the cache (PRs restore it read-only); skip when the exact key was already restored.
+        if: github.ref == 'refs/heads/main' && steps.guest-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            googlesql-rs/native/guest
+            !googlesql-rs/native/guest/Cargo.toml
+            googlesql-rs/native/dispatch.rs
+            googlesql-rs/target/debug/.fingerprint/guest-*
+            googlesql-rs/target/debug/deps/*guest-*
+          key: ${{ steps.guest-cache.outputs.cache-primary-key }}
 
   prebuilt:
     name: native prebuilt (fetch roundtrip)
@@ -331,6 +379,25 @@ jobs:
           # the `native` job above for the rationale).
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      - name: Identify the toolchain for the guest cache key
+        id: rustc
+        run: echo "hash=$(rustc -vV | sha256sum | cut -c1-16)" >>"$GITHUB_OUTPUT"
+
+      # rust-cache already keeps the guest's build artifacts here (it is outside the
+      # `guest-ffi` workspace root), but cargo fingerprints path deps by source
+      # mtime, so the generated sources must be restored with their original mtimes
+      # for those artifacts to count as fresh (gen-native-guest.sh then leaves
+      # unchanged files alone).
+      - name: Restore the generated guest sources
+        id: guest-cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: |
+            googlesql-rs/native/guest
+            !googlesql-rs/native/guest/Cargo.toml
+            googlesql-rs/native/dispatch.rs
+          key: guest-src-${{ runner.os }}-${{ runner.arch }}-${{ env.WASM2RS_REF }}-${{ steps.rustc.outputs.hash }}-${{ hashFiles('googlesql-rs/build.rs', 'googlesql-rs/scripts/native-guest.lock', 'googlesql-rs/scripts/gen-native-guest.sh', 'googlesql-rs/scripts/gen-native-dispatch.py', 'googlesql-rs/native/guest/Cargo.toml') }}
+
       - name: Fetch the pinned googlesql.wasm
         working-directory: googlesql-rs
         run: |
@@ -347,18 +414,24 @@ jobs:
         run: scripts/gen-native-guest.sh
 
       # A dev-profile cdylib (not the opt-level-3 release artifact the Release
-      # workflow ships) — this job checks the FFI wiring and the fetch/link path,
+      # workflow ships); this job checks the FFI wiring and the fetch/link path,
       # not performance, so the far cheaper build is enough.
-      - name: Build the guest-ffi cdylib (dev profile)
+      #
+      # The cdylib is a separate crate with its own `[lints]` table (mirroring the
+      # root), so the main-crate clippy step below never lints it; it is linted
+      # here instead, in the same build. Not `cargo clippy`: that is a `check`
+      # build, a different cargo unit from the one this step needs, so the
+      # ~15GB-peak `guest` rustc would run twice. With clippy-driver as the
+      # workspace wrapper only the shim is linted (`guest` is a path dependency
+      # outside the shim's workspace and is compiled by plain rustc, once). The
+      # lint set matches the former
+      # `cargo clippy --all-targets -- -D warnings -W clippy::nursery`.
+      - name: Build and lint the guest-ffi cdylib (dev profile)
         working-directory: googlesql-rs
-        run: cargo build --manifest-path native/guest-ffi/Cargo.toml
-
-      - name: Clippy (guest-ffi shim)
-        working-directory: googlesql-rs
-        # The cdylib is a separate crate with its own `[lints]` table (mirroring
-        # the root), so the main-crate clippy step below never lints it. It
-        # needs the generated `guest` crate, which the build above just made.
-        run: cargo clippy --manifest-path native/guest-ffi/Cargo.toml --all-targets -- -D warnings -W clippy::nursery
+        env:
+          RUSTC_WORKSPACE_WRAPPER: clippy-driver
+          CLIPPY_ARGS: -D__CLIPPY_HACKERY__warnings__CLIPPY_HACKERY__-W__CLIPPY_HACKERY__clippy::nursery
+        run: cargo build --manifest-path native/guest-ffi/Cargo.toml --all-targets
 
       - name: Unit-test the build helpers
         working-directory: googlesql-rs
@@ -410,3 +483,14 @@ jobs:
           echo "${host} ${sha}" | scripts/update-native-ffi-pins.sh "$tag"
           env -u GUEST_FFI_LIB GUEST_FFI_URL_BASE="file://$rel" \
             cargo test --features wasmtime --test native_ffi
+
+      - name: Save the generated guest sources
+        # Only `main` seeds the cache (see the `native` job).
+        if: github.ref == 'refs/heads/main' && steps.guest-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: |
+            googlesql-rs/native/guest
+            !googlesql-rs/native/guest/Cargo.toml
+            googlesql-rs/native/dispatch.rs
+          key: ${{ steps.guest-cache.outputs.cache-primary-key }}

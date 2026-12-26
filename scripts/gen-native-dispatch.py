@@ -158,7 +158,11 @@ def main() -> int:
     lines.append("")
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text("\n".join(lines))
+    text = "\n".join(lines)
+    # Leave an identical file untouched: its mtime feeds cargo's fingerprint of the
+    # crate that includes it, so a no-op rewrite would force a recompile.
+    if not OUT.exists() or OUT.read_text() != text:
+        OUT.write_text(text)
 
     print(f"wrote {OUT}")
     print(f"packed_by_rpc arms: {len(w_arms)}")
