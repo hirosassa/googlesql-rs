@@ -1,0 +1,172 @@
+name: measure-276
+
+# EXPERIMENT for issue #276 — do NOT merge. Measures peak memory / wall time /
+# swap of the native and native-ffi cargo steps under candidate mitigations, on a
+# real ubuntu-latest (16GB) runner. Mirrors native.yaml's steps one for one, each
+# wrapped by scripts/ci-measure.sh.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/measure-276.yaml'
+      - 'scripts/ci-measure.sh'
+
+env:
+  CARGO_TERM_COLOR: always
+  GOOGLESQL_WASM: /tmp/googlesql.wasm
+
+jobs:
+  measure:
+    name: ${{ matrix.target }} / ${{ matrix.variant }} / ${{ matrix.cache }} / #${{ matrix.rep }}
+    runs-on: ubuntu-latest
+    # Shorter than native.yaml so a hang is recorded as a timeout, not 2h45m.
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [native, native-ffi]
+        # baseline = current CI; a = build guest alone first; b = +10GB swap;
+        # c = CARGO_INCREMENTAL=0 and guest debug=0; d = -Zthreads=1.
+        variant: [baseline, a-guest-first, b-swap, c-noinc-nodebug, d-threads1]
+        cache: [cold, warm]
+        rep: [1, 2, 3]
+        exclude:
+          # Variants: cold only, 2 reps. Baseline: cold+warm, 3 reps each.
+          - { variant: a-guest-first, cache: warm }
+          - { variant: b-swap, cache: warm }
+          - { variant: c-noinc-nodebug, cache: warm }
+          - { variant: d-threads1, cache: warm }
+          - { variant: a-guest-first, rep: 3 }
+          - { variant: b-swap, rep: 3 }
+          - { variant: c-noinc-nodebug, rep: 3 }
+          - { variant: d-threads1, rep: 3 }
+    env:
+      MEASURE_TAG: ${{ matrix.target }} / ${{ matrix.variant }} / ${{ matrix.cache }} / #${{ matrix.rep }}
+      GUEST_FFI_LIB: ${{ github.workspace }}/googlesql-rs/native/guest-ffi/target/debug
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          path: googlesql-rs
+
+      - name: Read the wasm2rs pin from the lock
+        run: |
+          set -euo pipefail
+          source googlesql-rs/scripts/native-guest.lock
+          echo "WASM2RS_REF=$WASM2RS_REF" >>"$GITHUB_ENV"
+
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: hirosassa/wasm2rs
+          ref: ${{ env.WASM2RS_REF }}
+          path: wasm2rs
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+
+      - name: Variant environment
+        run: |
+          set -euo pipefail
+          {
+            echo "RUSTC_BOOTSTRAP=1"
+            if [[ "${{ matrix.variant }}" == d-threads1 ]]; then
+              echo "RUSTFLAGS=-Zthreads=1"
+            else
+              echo "RUSTFLAGS=-Zthreads=$(nproc)"
+            fi
+            if [[ "${{ matrix.variant }}" == c-noinc-nodebug ]]; then
+              echo "CARGO_INCREMENTAL=0"
+              echo "CARGO_PROFILE_DEV_PACKAGE_GUEST_DEBUG=0"
+            fi
+          } >>"$GITHUB_ENV"
+          free -m; nproc; df -h / /mnt
+
+      - uses: taiki-e/install-action@v2.91.1
+        with:
+          tool: wasm-tools
+
+      - name: Restore cargo cache (warm only; never saves)
+        if: matrix.cache == 'warm'
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: |
+            googlesql-rs
+            googlesql-rs/native/guest-ffi
+          prefix-key: "${{ matrix.target == 'native' && 'native' || 'native-ffi' }}-${{ env.WASM2RS_REF }}"
+          save-if: false
+
+      - name: Fetch the pinned googlesql.wasm
+        working-directory: googlesql-rs
+        run: |
+          set -euo pipefail
+          url=$(grep -oP 'https://github\.com/goccy/[^"]+\.wasm' build.rs)
+          sha=$(grep -oP 'WASM_SHA256: &str = "\K[0-9a-f]+' build.rs)
+          curl -fsSL --retry 3 "$url" -o /tmp/googlesql.wasm
+          echo "${sha}  /tmp/googlesql.wasm" | sha256sum -c -
+
+      - name: Generate the native guest crate and dispatch table
+        working-directory: googlesql-rs
+        env:
+          WASM2RS_DIR: ${{ github.workspace }}/wasm2rs
+        run: scripts/gen-native-guest.sh
+
+      - name: Add swap (variant b)
+        if: matrix.variant == 'b-swap'
+        run: |
+          set -euo pipefail
+          sudo swapoff -a || true
+          # /mnt is the runner's separate scratch disk; keep the build's disk free.
+          sudo fallocate -l 10G /mnt/swapfile
+          sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile
+          sudo swapon /mnt/swapfile
+          free -m
+
+      - name: Build guest alone first (variant a)
+        if: matrix.variant == 'a-guest-first'
+        working-directory: googlesql-rs
+        # `check` (not build): clippy's dependency compile is check-mode, so this
+        # is the artifact it can reuse; a full build would not help it.
+        run: scripts/ci-measure.sh "00 guest check alone" cargo check --manifest-path native/guest/Cargo.toml
+
+      # ---- native job steps ----
+      - name: Clippy (native backend)
+        if: matrix.target == 'native'
+        working-directory: googlesql-rs
+        run: scripts/ci-measure.sh "01 clippy native" cargo clippy --all-targets --no-default-features --features native,wasmtime -- -D warnings -W clippy::nursery
+
+      - name: Differential tests vs wasmtime
+        if: matrix.target == 'native'
+        working-directory: googlesql-rs
+        run: |
+          scripts/ci-measure.sh "02 test lib native_backend" cargo test --no-default-features --features native,wasmtime --lib 'native_backend::'
+          scripts/ci-measure.sh "03 test native" cargo test --no-default-features --features native,wasmtime --test native
+
+      # ---- native-ffi job steps ----
+      - name: Build the guest-ffi cdylib (dev profile)
+        if: matrix.target == 'native-ffi'
+        working-directory: googlesql-rs
+        run: scripts/ci-measure.sh "01 build guest-ffi" cargo build --manifest-path native/guest-ffi/Cargo.toml
+
+      - name: Clippy (guest-ffi shim)
+        if: matrix.target == 'native-ffi'
+        working-directory: googlesql-rs
+        run: scripts/ci-measure.sh "02 clippy guest-ffi" cargo clippy --manifest-path native/guest-ffi/Cargo.toml --all-targets -- -D warnings -W clippy::nursery
+
+      - name: Clippy (native-ffi backend)
+        if: matrix.target == 'native-ffi'
+        working-directory: googlesql-rs
+        run: scripts/ci-measure.sh "03 clippy main" cargo clippy --all-targets --features wasmtime -- -D warnings -W clippy::nursery
+
+      - name: Tests (native-ffi)
+        if: matrix.target == 'native-ffi'
+        working-directory: googlesql-rs
+        run: |
+          scripts/ci-measure.sh "04 test shim" cargo test --features wasmtime --lib 'native_ffi_backend::'
+          scripts/ci-measure.sh "05 test differential" cargo test --features wasmtime --test native_ffi --test language_options_reuse
+
+      - name: Verdict
+        if: always()
+        run: |
+          cat /tmp/measure/results || true
+          ! grep -q 'rc=[1-9]' /tmp/measure/results
