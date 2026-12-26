@@ -44,6 +44,9 @@ if [[ ! -s "$summary" ]]; then
     echo "|---|---|---|---|---|---|---|---|"
   } >>"$summary"
 fi
+row="| $label | $rc | $((end - start)) | ${maxrss_mb:-?} | $peak_used | $min_avail | $peak_swap | $oom |"
+# Also to the job log: step summaries are not retrievable through the API.
+echo "MEASURE ${MEASURE_TAG:-} $row"
 echo "| $label | $rc | $((end - start)) | ${maxrss_mb:-?} | $peak_used | $min_avail | $peak_swap | $oom |" >>"$summary"
 echo "$label rc=$rc" >>"$out/results"
 exit 0
