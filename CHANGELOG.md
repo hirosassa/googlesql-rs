@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `TvfArgument::Relation(schema)` can now be named when it is required (#261). The schema
   is still enforced through the name, e.g. `f(r => (SELECT 1 AS a))`.
+- `TvfArgument::Relation(schema)` can now be optional, with or without a name (#247),
+  e.g. `f()` and `f(TABLE t)` both resolve and a supplied input is still checked against
+  the schema. This needed googlesql.wasm v0.5.0, which no longer drops the cardinality
+  of a relation argument that carries a schema. Repeated relation arguments stay
+  rejected with `Error::Protocol` (upstream `CHECK`).
 - The prefix `**` operator is now accepted by the parser and formatter (new in
   googlesql.wasm v0.5.0; it was a syntax error in v0.4.0, e.g. `SELECT ** a`). Formatting
   nested `**` is not idempotent, see Known limitations (#265).
@@ -39,10 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   declaration. A name declared with different types in one graph is rejected with
   `Error::Protocol` (#264).
 
-- The `Error::Protocol` messages for rejected TVF relation arguments now state the cause:
-  a repeated relation is unsupported upstream (permanent), and an optional
-  `Relation(schema)` waits on a googlesql-wasm update (#247). The README Limitations
-  entry is split accordingly.
+- The `Error::Protocol` message for a rejected repeated TVF relation argument now states
+  the cause: it is unsupported upstream (permanent), see the README Limitations (#247).
 
 - **BREAKING:** `ProcedureDef` is now `#[non_exhaustive]` and holds a
   `signature: SignatureDef` instead of `arguments: Vec<ColumnType>`, so it can no longer

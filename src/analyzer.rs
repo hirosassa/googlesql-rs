@@ -1739,8 +1739,7 @@ impl TvfDef {
     /// Sets how often each argument may occur, one entry per argument in order. A
     /// length other than the argument count is rejected when the catalog is
     /// registered, as is [`Repeated`](ArgumentCardinality::Repeated) on a relation
-    /// argument and [`Optional`](ArgumentCardinality::Optional) on a
-    /// [`TvfArgument::Relation`] (see the README's Limitations).
+    /// argument (see the README's Limitations).
     #[must_use]
     pub fn with_cardinalities(
         mut self,
@@ -1752,8 +1751,7 @@ impl TvfDef {
 
     /// Sets the name and default of each argument, one entry per argument in
     /// order. A length other than the argument count is rejected when the catalog
-    /// is registered. A relation argument cannot have a default. A
-    /// [`TvfArgument::Relation`] can be named only when it is required.
+    /// is registered. A relation argument cannot have a default.
     #[must_use]
     pub fn with_argument_options(
         mut self,
@@ -2151,11 +2149,6 @@ fn validate_tvf_argument(
              (its TVF constructor aborts the engine)"
         }
         _ if options.default.is_some() => "is a relation and cannot have a default value",
-        TvfArgument::Relation(_) if cardinality == ArgumentCardinality::Optional => {
-            "is a relation with a schema and cannot be optional yet: the bundled \
-             googlesql-wasm drops the cardinality of such an argument \
-             (https://github.com/hirosassa/googlesql-rs/issues/247)"
-        }
         TvfArgument::AnyRelation | TvfArgument::Relation(_) => return Ok(()),
     };
     Err(Error::Protocol(format!(
@@ -5208,8 +5201,7 @@ impl Module {
     }
 
     /// Builds an optional and/or named relation argument: `AnyRelation`, or a
-    /// relation with `relation_schema` (required and named only; see
-    /// [`validate_tvf_argument`]). A relation argument cannot go through
+    /// relation with `relation_schema`. A relation argument cannot go through
     /// `Function::Deserialize` (it traps), so the cardinality, name and schema are
     /// carried by a scalar placeholder argument, whose options are then
     /// transplanted onto a relation-kind argument.

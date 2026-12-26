@@ -431,24 +431,20 @@ goccy/googlesql-wasm exposes, so they are not part of the API:
   defaults are not exposed. A default on a template argument fixes the type it
   takes when omitted, so it is derived from the value. A `BIGNUMERIC` default
   resolves, but `LiteralValue` has no `BIGNUMERIC` variant to read it back.
-- TVF relation arguments have three separate limits:
+- TVF relation arguments have two limits:
   - **Repeated** relation arguments (`AnyRelation` or `Relation(schema)`) are
     permanently unsupported. Upstream googlesql `CHECK`-fails in the
     `FixedOutputSchemaTVF` constructor (`IsValidForTableValuedFunction`), a trap that
     poisons the module, so the crate rejects them with `Error::Protocol`.
-  - **Optional** `TvfArgument::Relation(schema)` is waiting on a googlesql-wasm update.
-    The bundled wasm pins an old upstream googlesql whose
-    `FunctionArgumentTypeOptions::Deserialize` overwrites the cardinality when a
-    relation schema is present (fixed upstream since); the crate rejects it with
-    `Error::Protocol` until the wasm is rebuilt from a newer pin
-    ([#247](https://github.com/hirosassa/googlesql-rs/issues/247)). The only setter that
-    could add the schema afterwards (`FunctionArgumentTypeOptions::SetRelationInputSchema`)
-    aborts the guest in the wasmify bridge, so there is no crate-side workaround.
-  - A **required, named** `Relation(schema)` works (the schema is still enforced).
+  - `FunctionArgumentTypeOptions::SetRelationInputSchema` aborts the guest in the
+    wasmify bridge (a raw `TVFRelation*` handle is reinterpreted as a `shared_ptr`), so
+    the crate never calls it; a relation schema is carried in the serialized argument
+    options instead ([#247](https://github.com/hirosassa/googlesql-rs/issues/247)).
 
+  `AnyRelation` and `Relation(schema)` can both be optional and named (the schema is
+  still enforced).
   A default on any relation argument is rejected with `Error::Protocol` too.
-  `AnyRelation` can be optional and named, and scalar TVF arguments support optional,
-  repeated, names and defaults.
+  Scalar TVF arguments support optional, repeated, names and defaults.
 - Procedure arguments take a `SignatureDef` (`ProcedureDef::with_signature`): types,
   optional / repeated cardinality and templates are enforced, and the return type is
   ignored. `CALL` resolves arguments positionally: the engine ignores argument names
