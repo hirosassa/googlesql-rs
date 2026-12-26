@@ -200,10 +200,10 @@ Without such a build script the binary only runs where the build-time directory 
 A target absent from the pin table in `build_helpers.rs`, or one whose pin is still the
 `PENDING_RELEASE` sentinel, has no usable download: the build fails with a clear message and
 you must build from source and set `GUEST_FFI_LIB`. Shipped targets: `aarch64-apple-darwin`,
-`x86_64-unknown-linux-gnu`.
+`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`.
 
-The cdylib currently shipped is `native-ffi-v0.1.3` (`NATIVE_FFI_TAG` in `build.rs`), built
-from the call-depth-limited guest above. **Publishing.** `.github/workflows/native-ffi-release.yml` (triggered by pushing a
+The cdylib currently shipped is `native-ffi-v0.1.4` (`NATIVE_FFI_TAG` in `build.rs`), built
+from the call-depth-limited guest above and the googlesql.wasm v0.5.0 guest. **Publishing.** `.github/workflows/native-ffi-release.yml` (triggered by pushing a
 `native-ffi-v*` tag) rebuilds the cdylib for every target from the pinned inputs — the same
 `googlesql.wasm` and `wasm2rs` commit as `native-guest.lock`, digest-asserted — compresses
 each with zstd, and uploads them to that Release. It then prints the published checksums;
