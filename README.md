@@ -172,6 +172,10 @@ tree of `ResolvedNode`s. Each node exposes its kind, resolved type, children,
 and kind-specific details (column references, literal values, function and table
 names, join/set-operation kinds, and more).
 
+To trace a column reference back to its definition, match its
+`column_ref().id()` against the ids that scans report in `column_list()` and
+computed and output columns report in `column()`.
+
 ```rust
 use googlesql::ResolvedNode;
 
