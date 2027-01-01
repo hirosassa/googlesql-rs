@@ -27,6 +27,7 @@ const KIND_COLUMN_REF: &str = "ResolvedColumnRef";
 const KIND_LITERAL: &str = "ResolvedLiteral";
 const KIND_FUNCTION_CALL: &str = "ResolvedFunctionCall";
 const KIND_AGGREGATE_FUNCTION_CALL: &str = "ResolvedAggregateFunctionCall";
+const KIND_ANALYTIC_FUNCTION_CALL: &str = "ResolvedAnalyticFunctionCall";
 const KIND_CAST: &str = "ResolvedCast";
 const KIND_PARAMETER: &str = "ResolvedParameter";
 const KIND_JOIN_SCAN: &str = "ResolvedJoinScan";
@@ -41,6 +42,7 @@ const KIND_GET_STRUCT_FIELD: &str = "ResolvedGetStructField";
 const KIND_ARRAY_SCAN: &str = "ResolvedArrayScan";
 const KIND_PROJECT_SCAN: &str = "ResolvedProjectScan";
 const KIND_COMPUTED_COLUMN: &str = "ResolvedComputedColumn";
+const KIND_OUTPUT_COLUMN: &str = "ResolvedOutputColumn";
 const KIND_COLUMN_DEFINITION: &str = "ResolvedColumnDefinition";
 const KIND_INSERT_STMT: &str = "ResolvedInsertStmt";
 const KIND_CREATE_TABLE_STMT: &str = "ResolvedCreateTableStmt";
@@ -365,10 +367,10 @@ impl OutputColumn {
     }
 }
 
-/// The column a `ResolvedColumnRef` node reads.
+/// A resolved column, as read by a `ResolvedColumnRef` node or produced by
+/// another node of a [`ResolvedNode`] tree.
 ///
-/// Carried by column-reference nodes in a [`ResolvedNode`] tree; holds only
-/// owned data, so it outlives the analysis that produced it.
+/// Holds only owned data, so it outlives the analysis that produced it.
 #[derive(Debug, Clone)]
 pub struct ColumnReference {
     table: String,
@@ -377,7 +379,7 @@ pub struct ColumnReference {
 }
 
 impl ColumnReference {
-    /// The name of the table (or scan) that produces the referenced column.
+    /// The name of the table (or scan) that produces the column.
     ///
     /// For a column read from a user table this is that table's name; for a
     /// column produced by an intermediate scan (a projection, aggregation, …)
@@ -387,13 +389,13 @@ impl ColumnReference {
         &self.table
     }
 
-    /// The referenced column's name.
+    /// The column's name.
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    /// The referenced column's unique id within the query.
+    /// The column's unique id within the query.
     ///
     /// `GoogleSQL` assigns every resolved column a distinct positive id, so this
     /// disambiguates columns that share a name — for example the `id` columns of
@@ -684,6 +686,9 @@ pub struct ResolvedNode {
     parameter_name: Option<String>,
     argument_count: Option<usize>,
     scan_columns: Option<Vec<String>>,
+    column_list: Option<Vec<ColumnReference>>,
+    column: Option<ColumnReference>,
+    output_name: Option<String>,
     alias: Option<String>,
     column_index_list: Option<Vec<i32>>,
     distinct: Option<bool>,
@@ -730,6 +735,9 @@ impl ResolvedNode {
             parameter_name: None,
             argument_count: None,
             scan_columns: None,
+            column_list: None,
+            column: None,
+            output_name: None,
             alias: None,
             column_index_list: None,
             distinct: None,
@@ -798,16 +806,18 @@ impl ResolvedNode {
     }
 
     /// The name of the function this node invokes (e.g. `$add`, `lower`,
-    /// `count`), or `None` if it is not a function call. Covers both scalar
-    /// (`ResolvedFunctionCall`) and aggregate (`ResolvedAggregateFunctionCall`)
-    /// calls; use [`is_aggregate`](Self::is_aggregate) to tell them apart.
+    /// `count`), or `None` if it is not a function call. Covers scalar
+    /// (`ResolvedFunctionCall`), aggregate (`ResolvedAggregateFunctionCall`) and
+    /// analytic (`ResolvedAnalyticFunctionCall`) calls; use
+    /// [`kind`](Self::kind) to tell them apart.
     #[must_use]
     pub fn function_name(&self) -> Option<&str> {
         self.function_name.as_deref()
     }
 
     /// Whether this node is an aggregate function call (e.g. `COUNT`, `SUM`), as
-    /// opposed to a scalar call or a non-call node.
+    /// opposed to a scalar call, an analytic call (`SUM(x) OVER ()`) or a
+    /// non-call node.
     #[must_use]
     pub fn is_aggregate(&self) -> bool {
         self.kind == KIND_AGGREGATE_FUNCTION_CALL
@@ -828,6 +838,28 @@ impl ResolvedNode {
     #[must_use]
     pub fn scan_columns(&self) -> Option<&[String]> {
         self.scan_columns.as_deref()
+    }
+
+    /// The columns this node produces, or `None` if it is not a scan. Every
+    /// [`column_ref`](Self::column_ref) that reads one of them carries the same
+    /// [`id`](ColumnReference::id).
+    #[must_use]
+    pub fn column_list(&self) -> Option<&[ColumnReference]> {
+        self.column_list.as_deref()
+    }
+
+    /// The column this node defines (`ResolvedComputedColumn`) or exposes in the
+    /// query result (`ResolvedOutputColumn`), or `None` for any other node.
+    #[must_use]
+    pub const fn column(&self) -> Option<&ColumnReference> {
+        self.column.as_ref()
+    }
+
+    /// The name of this column in the query result, or `None` if it is not a
+    /// `ResolvedOutputColumn`.
+    #[must_use]
+    pub fn output_name(&self) -> Option<&str> {
+        self.output_name.as_deref()
     }
 
     /// The query alias of this node's table scan, or `None` if it is not a
@@ -863,20 +895,20 @@ impl ResolvedNode {
     }
 
     /// The number of value arguments this node's function call takes, or `None`
-    /// if it is not a function call. Covers both scalar
-    /// (`ResolvedFunctionCall`) and aggregate (`ResolvedAggregateFunctionCall`)
-    /// calls. For a scalar call this equals `children().len()`, but an aggregate
-    /// call may carry extra modifier children (e.g. `ORDER BY`), so this counts
-    /// only the value arguments.
+    /// if it is not a function call. Covers scalar (`ResolvedFunctionCall`),
+    /// aggregate (`ResolvedAggregateFunctionCall`) and analytic
+    /// (`ResolvedAnalyticFunctionCall`) calls. For a scalar call this equals
+    /// `children().len()`, but an aggregate or analytic call may carry extra
+    /// modifier children (e.g. `ORDER BY`), so this counts only the value
+    /// arguments.
     #[must_use]
     pub const fn argument_count(&self) -> Option<usize> {
         self.argument_count
     }
 
-    /// Whether this node's aggregate function call applies DISTINCT
-    /// (e.g. `COUNT(DISTINCT x)`), or `None` if it is not an aggregate function
-    /// call. Scalar function calls never carry DISTINCT, so they report `None`,
-    /// not `Some(false)`.
+    /// Whether this node's aggregate or analytic function call applies DISTINCT
+    /// (e.g. `COUNT(DISTINCT x)`), or `None` for any other node. Scalar function
+    /// calls never carry DISTINCT, so they report `None`, not `Some(false)`.
     #[must_use]
     pub const fn distinct(&self) -> Option<bool> {
         self.distinct
@@ -1317,7 +1349,10 @@ impl Module {
         kind: &str,
         out: &mut ResolvedNode,
     ) -> Result<(), Error> {
-        let is_function_call = kind == KIND_FUNCTION_CALL || kind == KIND_AGGREGATE_FUNCTION_CALL;
+        let is_function_call = matches!(
+            kind,
+            KIND_FUNCTION_CALL | KIND_AGGREGATE_FUNCTION_CALL | KIND_ANALYTIC_FUNCTION_CALL
+        );
 
         out.column_ref = self.read_if(kind == KIND_COLUMN_REF, |s| s.node_column_ref(node))?;
         out.is_correlated =
@@ -1329,9 +1364,11 @@ impl Module {
             self.read_if(kind == KIND_LITERAL, |s| s.node_has_explicit_type(node))?;
         out.function_name = self.read_if(is_function_call, |s| s.node_function_name(node))?;
         out.argument_count = self.read_if(is_function_call, |s| s.node_argument_count(node))?;
-        out.distinct = self.read_if(kind == KIND_AGGREGATE_FUNCTION_CALL, |s| {
-            s.node_distinct(node)
-        })?;
+        let has_distinct = matches!(
+            kind,
+            KIND_AGGREGATE_FUNCTION_CALL | KIND_ANALYTIC_FUNCTION_CALL
+        );
+        out.distinct = self.read_if(has_distinct, |s| s.node_distinct(node))?;
         out.is_descending =
             self.read_if(kind == KIND_ORDER_BY_ITEM, |s| s.node_is_descending(node))?;
         out.subquery_kind =
@@ -1339,9 +1376,23 @@ impl Module {
         out.struct_field_index = self.read_if(kind == KIND_GET_STRUCT_FIELD, |s| {
             s.rpc_int32(SVC_RESOLVED_GET_STRUCT_FIELD, MID_FIELD_IDX, node)
         })?;
-        out.computed_column_name = self.read_if(kind == KIND_COMPUTED_COLUMN, |s| {
-            s.node_computed_column_name(node)
-        })?;
+        if kind == KIND_COMPUTED_COLUMN {
+            let column = self.node_column_via(
+                node,
+                SVC_RESOLVED_COMPUTED_COLUMN,
+                MID_COMPUTED_COLUMN_COLUMN,
+            )?;
+            out.computed_column_name = Some(column.name.clone());
+            out.column = Some(column);
+        } else if kind == KIND_OUTPUT_COLUMN {
+            out.column = Some(self.node_column_via(
+                node,
+                SVC_RESOLVED_OUTPUT_COLUMN,
+                MID_OUTPUT_COLUMN_GET_COLUMN,
+            )?);
+            out.output_name =
+                Some(self.rpc_string(SVC_RESOLVED_OUTPUT_COLUMN, MID_OUTPUT_COLUMN_NAME, node)?);
+        }
         if kind == KIND_CAST {
             out.cast = self.node_cast(node, out.type_name.as_deref())?;
         }
@@ -1360,7 +1411,15 @@ impl Module {
         out: &mut ResolvedNode,
     ) -> Result<(), Error> {
         out.table_name = self.read_if(kind == KIND_TABLE_SCAN, |s| s.node_table_name(node))?;
-        out.scan_columns = self.read_if(kind == KIND_TABLE_SCAN, |s| s.node_scan_columns(node))?;
+        // Every `ResolvedScan` subclass, and no other node, is named `...Scan`.
+        out.column_list = self.read_if(kind.ends_with("Scan"), |s| s.node_column_list(node))?;
+        let names =
+            |columns: &Vec<ColumnReference>| columns.iter().map(|c| c.name.clone()).collect();
+        if kind == KIND_TABLE_SCAN {
+            out.scan_columns = out.column_list.as_ref().map(names);
+        } else if kind == KIND_PROJECT_SCAN {
+            out.project_columns = out.column_list.as_ref().map(names);
+        }
         out.alias = self.read_if(kind == KIND_TABLE_SCAN, |s| s.node_alias(node))?;
         out.column_index_list =
             self.read_if(kind == KIND_TABLE_SCAN, |s| s.node_column_index_list(node))?;
@@ -1392,8 +1451,6 @@ impl Module {
         out.array_element_name =
             self.read_if(kind == KIND_ARRAY_SCAN, |s| s.node_array_element_name(node))?;
         out.is_outer = self.read_if(kind == KIND_ARRAY_SCAN, |s| s.node_is_outer(node))?;
-        out.project_columns =
-            self.read_if(kind == KIND_PROJECT_SCAN, |s| s.node_scan_columns(node))?;
         Ok(())
     }
 
@@ -1484,18 +1541,20 @@ impl Module {
         self.rpc_bool(SVC_RESOLVED_ARRAY_SCAN, MID_ARRAY_SCAN_IS_OUTER, node)
     }
 
-    /// Reads the names of the columns any `ResolvedScan` produces.
-    ///
-    /// `column_list()` is defined on the `ResolvedScan` base, so this serves both
-    /// a table scan (its table columns, unpruned) and a project scan (the columns
-    /// its `SELECT` list produces); each column's `Name` is read in turn.
-    fn node_scan_columns(&mut self, node: u64) -> Result<Vec<String>, Error> {
+    /// Reads the `ResolvedColumn`s any `ResolvedScan` produces (`column_list()`
+    /// is defined on that base class).
+    fn node_column_list(&mut self, node: u64) -> Result<Vec<ColumnReference>, Error> {
+        self.scan_column_handles(node)?
+            .into_iter()
+            .map(|column| self.resolved_column(column))
+            .collect()
+    }
+
+    /// The `ResolvedColumn` handles of a scan's `column_list()`.
+    fn scan_column_handles(&mut self, node: u64) -> Result<Vec<u64>, Error> {
         let resp = self.invoke_handle(SVC_RESOLVED_SCAN, MID_SCAN_COLUMN_LIST, node)?;
         check_error(&resp)?;
-        pb::read_handles_at_field(&resp, 1)?
-            .into_iter()
-            .map(|column| self.rpc_string(SVC_RESOLVED_COLUMN, MID_COLUMN_NAME, column))
-            .collect()
+        Ok(pb::read_handles_at_field(&resp, 1)?)
     }
 
     /// Reads the query alias of a `ResolvedTableScan`.
@@ -2089,7 +2148,22 @@ impl Module {
 
     /// Reads the `ResolvedColumn` a `ResolvedColumnRef` node points at.
     fn node_column_ref(&mut self, node: u64) -> Result<ColumnReference, Error> {
-        let column = self.rpc_handle(SVC_RESOLVED_COLUMN_REF, MID_COLUMN_REF_COLUMN, node)?;
+        self.node_column_via(node, SVC_RESOLVED_COLUMN_REF, MID_COLUMN_REF_COLUMN)
+    }
+
+    /// Reads the `ResolvedColumn` returned by a node's column accessor.
+    fn node_column_via(
+        &mut self,
+        node: u64,
+        service: i32,
+        method: i32,
+    ) -> Result<ColumnReference, Error> {
+        let column = self.rpc_handle(service, method, node)?;
+        self.resolved_column(column)
+    }
+
+    /// Reads the table, name and id of a `ResolvedColumn`.
+    fn resolved_column(&mut self, column: u64) -> Result<ColumnReference, Error> {
         let table = self.rpc_string(SVC_RESOLVED_COLUMN, MID_COLUMN_TABLE_NAME, column)?;
         let name = self.rpc_string(SVC_RESOLVED_COLUMN, MID_COLUMN_NAME, column)?;
         // column_id is always positive; the proto3 zero default never occurs.
@@ -2130,9 +2204,7 @@ impl Module {
 
     /// Adds the table and columns read by one `ResolvedTableScan` to `tables`.
     fn record_table_scan(&mut self, scan: u64, tables: &mut Vec<TableRef>) -> Result<(), Error> {
-        let resp = self.invoke_handle(SVC_RESOLVED_SCAN, MID_SCAN_COLUMN_LIST, scan)?;
-        check_error(&resp)?;
-        for column in pb::read_handles_at_field(&resp, 1)? {
+        for column in self.scan_column_handles(scan)? {
             let table_name = self.rpc_string(SVC_RESOLVED_COLUMN, MID_COLUMN_TABLE_NAME, column)?;
             let column_name = self.rpc_string(SVC_RESOLVED_COLUMN, MID_COLUMN_NAME, column)?;
             add_referenced_column(tables, &table_name, column_name);

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `ResolvedNode::column_list`, `ResolvedNode::column` and `ResolvedNode::output_name`
+  report the columns, with their ids, that scans, computed columns and output columns
+  produce, so a column reference can be traced back to its definition.
+
+### Changed
+
+- `ResolvedNode::function_name`, `argument_count` and `distinct` now also report
+  analytic function calls, where they returned `None` before.
+
 ## [0.6.0] - 2026-12-27
 
 ### Added
