@@ -9,8 +9,9 @@
 )]
 
 use googlesql::{
-    ColumnDef, ColumnType, CreateMode, Error, InsertMode, JoinType, LiteralValue, MergeAction,
-    MergeMatch, Module, ProductMode, ResolvedNode, SetOperation, SubqueryKind, TableDef,
+    ColumnDef, ColumnType, CreateMode, Error, ErrorMode, InsertMode, JoinType, LiteralValue,
+    MergeAction, MergeMatch, Module, ProductMode, ResolvedNode, SetOperation, SubqueryKind,
+    TableDef,
 };
 
 fn users_table() -> TableDef {
@@ -2575,4 +2576,103 @@ fn non_merge_when_nodes_have_no_merge_match_or_action() {
     assert_eq!(root.kind(), "ResolvedQueryStmt");
     assert_eq!(root.merge_match(), None);
     assert_eq!(root.merge_action(), None);
+}
+
+/// Collects `(function_name, error_mode)` for every call in the tree, outermost
+/// first.
+fn collect_error_modes(node: &ResolvedNode, out: &mut Vec<(String, ErrorMode)>) {
+    if let Some(name) = node.function_name() {
+        let mode = node
+            .error_mode()
+            .expect("a function call reports its error mode");
+        out.push((name.to_string(), mode));
+    }
+    for child in node.children() {
+        collect_error_modes(child, out);
+    }
+}
+
+fn error_modes(sql: &str) -> Vec<(String, ErrorMode)> {
+    let mut module = Module::new().unwrap();
+    let root = module
+        .resolved_tree(sql, &[users_table()])
+        .unwrap()
+        .unwrap();
+    let mut modes = Vec::new();
+    collect_error_modes(&root, &mut modes);
+    modes
+}
+
+fn call(name: &str, mode: ErrorMode) -> (String, ErrorMode) {
+    (name.to_string(), mode)
+}
+
+#[test]
+fn calls_without_safe_prefix_report_the_default_error_mode() {
+    assert_eq!(
+        error_modes("SELECT CONCAT('a', 'b')"),
+        [call("concat", ErrorMode::Default)]
+    );
+    assert_eq!(
+        error_modes("SELECT 1 + 1"),
+        [call("$add", ErrorMode::Default)]
+    );
+    // `SAFE_DIVIDE` is its own function, not a `SAFE.` call.
+    assert_eq!(
+        error_modes("SELECT SAFE_DIVIDE(1, 0)"),
+        [call("safe_divide", ErrorMode::Default)]
+    );
+}
+
+#[test]
+fn every_spelling_of_the_safe_prefix_reports_the_safe_error_mode() {
+    for sql in [
+        "SELECT SAFE.CONCAT('a', 'b')",
+        "SELECT safe . CONCAT('a', 'b')",
+        "SELECT `SAFE`.CONCAT('a', 'b')",
+        r"SELECT `\x73afe`.CONCAT('a', 'b')",
+    ] {
+        assert_eq!(error_modes(sql), [call("concat", ErrorMode::Safe)], "{sql}");
+    }
+}
+
+#[test]
+fn error_mode_is_reported_per_call_in_nested_calls() {
+    assert_eq!(
+        error_modes("SELECT SAFE.SUBSTR(UPPER('a'), 1)"),
+        [
+            call("substr", ErrorMode::Safe),
+            call("upper", ErrorMode::Default)
+        ]
+    );
+    assert_eq!(
+        error_modes("SELECT UPPER(SAFE.SUBSTR('a', 1))"),
+        [
+            call("upper", ErrorMode::Default),
+            call("substr", ErrorMode::Safe)
+        ]
+    );
+}
+
+#[test]
+fn aggregate_and_analytic_calls_report_their_error_mode() {
+    for sql in [
+        "SELECT SAFE.SUM(id) FROM users",
+        "SELECT SAFE.SUM(id) OVER () FROM users",
+    ] {
+        assert_eq!(error_modes(sql), [call("sum", ErrorMode::Safe)], "{sql}");
+    }
+}
+
+#[test]
+fn non_function_call_nodes_have_no_error_mode() {
+    let mut module = Module::new().unwrap();
+
+    let root = module
+        .resolved_tree("SELECT id FROM users", &[users_table()])
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(root.kind(), "ResolvedQueryStmt");
+    assert_eq!(root.error_mode(), None);
 }

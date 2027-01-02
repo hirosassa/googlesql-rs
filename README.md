@@ -170,7 +170,7 @@ for table in &tables {
 `resolved_tree` returns the analyzer's fully typed output as a self-contained
 tree of `ResolvedNode`s. Each node exposes its kind, resolved type, children,
 and kind-specific details (column references, literal values, function and table
-names, join/set-operation kinds, and more).
+names, whether a call is a `SAFE.` call, join/set-operation kinds, and more).
 
 To trace a column reference back to its definition, match its
 `column_ref().id()` against the ids that scans report in `column_list()` and
@@ -396,7 +396,7 @@ CI builds every example (`cargo build --examples`) and runs them, and
 
 - ✅ Resolved query output schema (`analyze_output_columns` → `OutputColumn`)
 - ✅ Table and column lineage (`referenced_tables` → `TableRef`)
-- ✅ Fully typed resolved AST (`resolved_tree` → `ResolvedNode`): kind, resolved type, column references, literal values (scalar and composite `ARRAY` / `STRUCT` / `RANGE` / `JSON`), function/table names, cast types, parameters, aggregates, join/set-operation kinds, CTE names, DML/DDL structure, and more
+- ✅ Fully typed resolved AST (`resolved_tree` → `ResolvedNode`): kind, resolved type, column references, literal values (scalar and composite `ARRAY` / `STRUCT` / `RANGE` / `JSON`), function/table names, `SAFE.` calls, cast types, parameters, aggregates, join/set-operation kinds, CTE names, DML/DDL structure, and more
 
 **Errors**
 

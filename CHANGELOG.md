@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ResolvedNode::column_list`, `ResolvedNode::column` and `ResolvedNode::output_name`
   report the columns, with their ids, that scans, computed columns and output columns
   produce, so a column reference can be traced back to its definition.
+- `ResolvedNode::error_mode` and the `ErrorMode` enum report whether a scalar,
+  aggregate or analytic function call was written with the `SAFE.` prefix.
 
 ### Changed
 

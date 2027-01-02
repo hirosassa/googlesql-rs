@@ -109,7 +109,8 @@ pub use ast::{AstNode, BinaryOp, BinaryOperator, Literal, SubqueryModifier, Unar
 pub use error::{Error, ErrorLocation, SqlError, SqlErrorKind};
 pub use parser::{ParsedExpression, ParsedScript, ParsedStatement, ParsedStatements, ParsedType};
 pub use resolved::{
-    CastInfo, ColumnReference, CreateMode, InsertMode, JoinType, LimitOffset, LiteralValue,
-    MergeAction, MergeMatch, OutputColumn, ResolvedNode, SetOperation, SubqueryKind, TableRef,
+    CastInfo, ColumnReference, CreateMode, ErrorMode, InsertMode, JoinType, LimitOffset,
+    LiteralValue, MergeAction, MergeMatch, OutputColumn, ResolvedNode, SetOperation, SubqueryKind,
+    TableRef,
 };
 pub use runtime::Module;
