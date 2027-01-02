@@ -286,6 +286,10 @@ const TYPE_KIND_RANGE: i32 = 30;
 const SVC_RESOLVED_FUNCTION_CALL_BASE: i32 = 1102;
 const MID_FUNCTION: i32 = 22;
 const MID_ARGUMENT_LIST_SIZE: i32 = 14;
+const MID_ERROR_MODE: i32 = 20;
+// `ResolvedFunctionCallBaseEnums::ErrorMode`.
+const ERROR_MODE_DEFAULT: i32 = 1;
+const ERROR_MODE_SAFE: i32 = 2;
 const SVC_FUNCTION: i32 = 700;
 const MID_FUNCTION_NAME: i32 = 31;
 
@@ -531,6 +535,20 @@ pub enum JoinType {
     Full,
 }
 
+/// How a function call handles a runtime evaluation error.
+///
+/// Marked `#[non_exhaustive]` for parity with [`JoinType`]. A value `GoogleSQL`
+/// reports that has no variant here is not mapped to [`Default`](Self::Default):
+/// building the tree fails with [`Error::Protocol`], as for an unknown join kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ErrorMode {
+    /// A plain call: an evaluation error fails the query.
+    Default,
+    /// A `SAFE.` call: an evaluation error yields `NULL`.
+    Safe,
+}
+
 /// The kind of a `ResolvedSetOperationScan`.
 ///
 /// Each SQL set operator has an `ALL` form (keeps duplicates) and a `DISTINCT`
@@ -681,6 +699,7 @@ pub struct ResolvedNode {
     literal_value: Option<LiteralValue>,
     has_explicit_type: Option<bool>,
     function_name: Option<String>,
+    error_mode: Option<ErrorMode>,
     table_name: Option<String>,
     cast: Option<CastInfo>,
     parameter_name: Option<String>,
@@ -730,6 +749,7 @@ impl ResolvedNode {
             literal_value: None,
             has_explicit_type: None,
             function_name: None,
+            error_mode: None,
             table_name: None,
             cast: None,
             parameter_name: None,
@@ -813,6 +833,15 @@ impl ResolvedNode {
     #[must_use]
     pub fn function_name(&self) -> Option<&str> {
         self.function_name.as_deref()
+    }
+
+    /// Whether this node's function call was written with the `SAFE.` prefix,
+    /// or `None` if it is not a function call. Covers the same calls as
+    /// [`function_name`](Self::function_name). Functions that are safe by name,
+    /// such as `SAFE_DIVIDE`, report [`ErrorMode::Default`].
+    #[must_use]
+    pub const fn error_mode(&self) -> Option<ErrorMode> {
+        self.error_mode
     }
 
     /// Whether this node is an aggregate function call (e.g. `COUNT`, `SUM`), as
@@ -1364,6 +1393,7 @@ impl Module {
             self.read_if(kind == KIND_LITERAL, |s| s.node_has_explicit_type(node))?;
         out.function_name = self.read_if(is_function_call, |s| s.node_function_name(node))?;
         out.argument_count = self.read_if(is_function_call, |s| s.node_argument_count(node))?;
+        out.error_mode = self.read_if(is_function_call, |s| s.node_error_mode(node))?;
         let has_distinct = matches!(
             kind,
             KIND_AGGREGATE_FUNCTION_CALL | KIND_ANALYTIC_FUNCTION_CALL
@@ -1854,6 +1884,18 @@ impl Module {
     fn node_function_name(&mut self, node: u64) -> Result<String, Error> {
         let function = self.rpc_handle(SVC_RESOLVED_FUNCTION_CALL_BASE, MID_FUNCTION, node)?;
         self.rpc_string(SVC_FUNCTION, MID_FUNCTION_NAME, function)
+    }
+
+    /// Reads the error mode of a function call.
+    ///
+    /// The enum reserves no zero default, so an unrecognized or missing value is
+    /// an error rather than being silently mapped to a default.
+    fn node_error_mode(&mut self, node: u64) -> Result<ErrorMode, Error> {
+        match self.rpc_int32(SVC_RESOLVED_FUNCTION_CALL_BASE, MID_ERROR_MODE, node)? {
+            ERROR_MODE_DEFAULT => Ok(ErrorMode::Default),
+            ERROR_MODE_SAFE => Ok(ErrorMode::Safe),
+            other => Err(Error::Protocol(format!("unknown error mode: {other}"))),
+        }
     }
 
     /// Reads the number of value arguments a `ResolvedFunctionCall` takes.
